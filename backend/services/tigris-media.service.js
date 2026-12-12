@@ -1,0 +1,255 @@
+const fs = require("node:fs/promises")
+const path = require("node:path")
+const {
+  GetObjectCommand,
+  HeadObjectCommand,
+  S3Client
+} = require("@aws-sdk/client-s3")
+const { FetchHttpHandler } = require("@smithy/fetch-http-handler")
+const { mediaRepository } = require("../repositories/media.repository")
+
+const REPO_ROOT = path.resolve(__dirname, "../..")
+const UPLOAD_MANIFEST_PATH = path.join(
+  REPO_ROOT,
+  "migration",
+  "reports",
+  "tigris_upload_manifest.json"
+)
+const ATTACHMENT_KEY_PREFIX = "wordpress/uploads/"
+const INLINE_KEY_PREFIX = "wordpress/inline/"
+const IMAGE_CONTENT_TYPE = /^image\/(?:avif|bmp|gif|jpeg|png|svg\+xml|tiff|webp|x-icon|vnd\.microsoft\.icon)$/i
+
+class MediaRequestError extends Error {
+  constructor(status, code, message) {
+    super(message)
+    this.name = "MediaRequestError"
+    this.status = status
+    this.code = code
+  }
+}
+
+function validateRelativeMediaPath(value) {
+  if (typeof value !== "string"
+    || value.length < 1
+    || value.length > 1024
+    || value.startsWith("/")
+    || value.includes("\\")
+    || /[\u0000-\u001f\u007f?#]/u.test(value)
+    || value.split("/").some((part) => !part || part === "." || part === "..")) {
+    throw new MediaRequestError(400, "invalid_media_path", "A valid media path is required")
+  }
+  return value
+}
+
+function validateObjectKey(key, expectedPrefix) {
+  return typeof key === "string"
+    && key.startsWith(expectedPrefix)
+    && !key.includes("\\")
+    && !key.split("/").some((part) => part === "." || part === "..")
+}
+
+function createTigrisMediaClient(env = process.env, options = {}) {
+  const required = [
+    "TIGRIS_BUCKET_NAME",
+    "TIGRIS_ACCESS_KEY_ID",
+    "TIGRIS_SECRET_ACCESS_KEY",
+    "TIGRIS_ENDPOINT",
+    "TIGRIS_REGION"
+  ]
+  if (required.some((name) => !env[name])) {
+    throw new MediaRequestError(503, "media_unavailable", "Media delivery is not configured")
+  }
+  if (env.TIGRIS_BUCKET_NAME !== "startupflash-media"
+    || env.TIGRIS_ENDPOINT !== "https://t3.storage.dev"
+    || env.TIGRIS_REGION !== "auto") {
+    throw new MediaRequestError(503, "media_unavailable", "Media delivery target is not approved")
+  }
+  return {
+    bucket: env.TIGRIS_BUCKET_NAME,
+    client: new S3Client({
+      endpoint: env.TIGRIS_ENDPOINT,
+      region: env.TIGRIS_REGION,
+      forcePathStyle: true,
+      maxAttempts: 2,
+      requestHandler: options.requestHandler || new FetchHttpHandler({
+        requestTimeout: 15000
+      }),
+      credentials: {
+        accessKeyId: env.TIGRIS_ACCESS_KEY_ID,
+        secretAccessKey: env.TIGRIS_SECRET_ACCESS_KEY
+      }
+    })
+  }
+}
+
+let tigrisConnection
+let uploadManifestPromise
+
+function getTigrisConnection() {
+  if (!tigrisConnection) tigrisConnection = createTigrisMediaClient()
+  return tigrisConnection
+}
+
+async function getUploadManifest() {
+  if (!uploadManifestPromise) {
+    uploadManifestPromise = fs.readFile(UPLOAD_MANIFEST_PATH, "utf8")
+      .then((contents) => JSON.parse(contents))
+      .catch((error) => {
+        uploadManifestPromise = null
+        throw error
+      })
+  }
+  const manifest = await uploadManifestPromise
+  if (!manifest || !Array.isArray(manifest.uploaded)) {
+    throw new Error("Tigris upload manifest is invalid")
+  }
+  return manifest
+}
+
+async function findVerifiedAttachment(record, readManifest = getUploadManifest) {
+  const manifest = await readManifest()
+  return manifest.uploaded.find((entry) =>
+    entry.source_type === "attachment"
+    && String(entry.attachment_id) === String(record.legacy_wp_attachment_id)
+    && entry.relative_path === record.original_relative_path
+    && entry.key === record.storage_key
+    && ["uploaded_verified", "already_present_verified", "created_concurrently_verified"].includes(entry.status)
+    && validateObjectKey(entry.key, ATTACHMENT_KEY_PREFIX)
+  ) || null
+}
+
+async function findLooseInlineMedia(relativePath, readManifest = getUploadManifest) {
+  const manifest = await readManifest()
+  const item = manifest.uploaded.find((entry) =>
+    entry.source_type === "loose_inline"
+    && entry.relative_path === relativePath
+    && ["uploaded_verified", "already_present_verified", "created_concurrently_verified"].includes(entry.status)
+    && validateObjectKey(entry.key, INLINE_KEY_PREFIX)
+  )
+  return item || null
+}
+
+function createTigrisMediaService(repository = mediaRepository, options = {}) {
+  let connection
+  const getConnection = options.env
+    ? () => {
+      if (!connection) {
+        connection = createTigrisMediaClient(options.env, {
+          requestHandler: options.requestHandler
+        })
+      }
+      return connection
+    }
+    : getTigrisConnection
+  const readManifest = options.manifest
+    ? async () => {
+      if (!Array.isArray(options.manifest.uploaded)) {
+        throw new Error("Tigris upload manifest is invalid")
+      }
+      return options.manifest
+    }
+    : getUploadManifest
+
+  async function resolveAttachment(attachmentId) {
+    if (!/^[1-9]\d{0,18}$/.test(String(attachmentId))) {
+      throw new MediaRequestError(400, "invalid_media_id", "A valid attachment ID is required")
+    }
+    const record = await repository.findByAttachmentId(String(attachmentId))
+    if (!record || !validateObjectKey(record.storage_key, ATTACHMENT_KEY_PREFIX)) {
+      throw new MediaRequestError(404, "media_not_found", "Image not found")
+    }
+    if (!await findVerifiedAttachment(record, readManifest)) {
+      throw new MediaRequestError(404, "media_not_found", "Image not found")
+    }
+    return {
+      key: record.storage_key,
+      mimeType: record.mime_type,
+      fileSize: record.file_size_bytes,
+      originalRelativePath: record.original_relative_path,
+      isDerivative: false
+    }
+  }
+
+  async function resolvePath(rawPath) {
+    const relativePath = validateRelativeMediaPath(rawPath)
+    const record = await repository.findByRelativePath(relativePath)
+    if (record
+      && validateObjectKey(record.storage_key, ATTACHMENT_KEY_PREFIX)
+      && await findVerifiedAttachment(record, readManifest)) {
+      return {
+        key: record.storage_key,
+        mimeType: record.mime_type,
+        fileSize: record.file_size_bytes,
+        originalRelativePath: record.original_relative_path,
+        isDerivative: Boolean(record.is_derivative)
+      }
+    }
+    const loose = await findLooseInlineMedia(relativePath, readManifest)
+    if (loose) {
+      return {
+        key: loose.key,
+        mimeType: loose.content_type,
+        fileSize: loose.byte_length,
+        originalRelativePath: loose.relative_path,
+        isDerivative: false
+      }
+    }
+    throw new MediaRequestError(404, "media_not_found", "Image not found")
+  }
+
+  async function openObject(media, options = {}) {
+    const { bucket, client } = getConnection()
+    const head = await client.send(new HeadObjectCommand({
+      Bucket: bucket,
+      Key: media.key
+    }))
+    const mimeType = head.ContentType || media.mimeType
+    if (!IMAGE_CONTENT_TYPE.test(String(mimeType || ""))) {
+      throw new MediaRequestError(404, "media_not_found", "Image not found")
+    }
+    const eTag = head.ETag
+    if (options.ifNoneMatch && eTag && options.ifNoneMatch.split(",").some((item) =>
+      item.trim() === eTag || item.trim() === "*"
+    )) {
+      return {
+        status: 304,
+        eTag,
+        mimeType,
+        contentLength: Number(head.ContentLength),
+        body: null,
+        isDerivative: media.isDerivative
+      }
+    }
+
+    const getInput = { Bucket: bucket, Key: media.key }
+    if (options.range) getInput.Range = options.range
+    const result = await client.send(new GetObjectCommand(getInput))
+    return {
+      status: result.ContentRange ? 206 : 200,
+      eTag: result.ETag || eTag,
+      mimeType: result.ContentType || mimeType,
+      contentLength: Number(result.ContentLength ?? head.ContentLength),
+      contentRange: result.ContentRange,
+      body: result.Body,
+      isDerivative: media.isDerivative
+    }
+  }
+
+  return {
+    resolveAttachment,
+    resolvePath,
+    openObject
+  }
+}
+
+const tigrisMediaService = createTigrisMediaService()
+
+module.exports = {
+  IMAGE_CONTENT_TYPE,
+  MediaRequestError,
+  createTigrisMediaClient,
+  createTigrisMediaService,
+  tigrisMediaService,
+  validateObjectKey,
+  validateRelativeMediaPath
+}

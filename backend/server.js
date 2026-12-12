@@ -1,11 +1,22 @@
 const path = require("path")
 const fs = require("fs/promises")
-require("dotenv").config()
-require("dotenv").config({ path: path.resolve(__dirname, "../.env") })
+const isTestExecution = process.env.NODE_ENV === "test"
+  || process.env.NODE_TEST_CONTEXT !== undefined
+
+if (!isTestExecution) {
+  require("dotenv").config()
+  require("dotenv").config({ path: path.resolve(__dirname, "../.env") })
+}
 
 const express = require("express")
 const cors = require("cors")
 const axios = require("axios")
+const crypto = require("crypto")
+const { databasePool } = require("./config/database")
+const { createArticleRouter } = require("./routes/article.routes")
+const { createCategoryRouter } = require("./routes/category.routes")
+const { createMediaRouter } = require("./routes/media.routes")
+const { createSitemapRouter } = require("./routes/sitemap.routes")
 
 const app = express()
 
@@ -25,6 +36,29 @@ app.use(cors({
   }
 }))
 app.use(express.json())
+app.use("/api/v1/articles", createArticleRouter())
+app.use("/api/v1/categories", createCategoryRouter())
+app.use("/api/v1/media", createMediaRouter())
+app.use("/api/v1/sitemap.xml", createSitemapRouter())
+
+app.get("/api/health", async (_req, res) => {
+  if (!databasePool) {
+    return res.status(503).json({
+      status: "degraded",
+      database: "not_configured"
+    })
+  }
+
+  try {
+    await databasePool.query("SELECT 1")
+    return res.json({ status: "ok", database: "ok" })
+  } catch {
+    return res.status(503).json({
+      status: "degraded",
+      database: "unavailable"
+    })
+  }
+})
 
 /* ===================================
    ENV VARIABLES
@@ -183,6 +217,25 @@ app.get("/api/posts/:id", async (req, res) => {
 
 app.post("/api/create-post", async (req, res) => {
   try {
+    const publishToken = process.env.WP_PUBLISH_API_TOKEN
+    const providedToken = req.get("authorization")?.replace(/^Bearer\s+/i, "") || ""
+
+    if (!publishToken) {
+      return res.status(503).json({
+        error: "Publishing is disabled",
+        details: "Publishing authentication is not configured"
+      })
+    }
+
+    const providedBuffer = Buffer.from(providedToken)
+    const expectedBuffer = Buffer.from(publishToken)
+    if (
+      providedBuffer.length !== expectedBuffer.length ||
+      !crypto.timingSafeEqual(providedBuffer, expectedBuffer)
+    ) {
+      return res.status(401).json({ error: "Unauthorized" })
+    }
+
     const title = String(req.body?.title || "").trim()
     const content = String(req.body?.content || "").trim()
     const excerpt = String(req.body?.excerpt || "").trim()
@@ -368,12 +421,43 @@ app.post("/api/get-featured", async (req, res) => {
   }
 })
 
+app.use((error, _req, res, _next) => {
+  const status = Number.isInteger(error.status) && error.status >= 400 && error.status < 600
+    ? error.status
+    : 500
+  console.error("Unhandled request error", {
+    status,
+    name: error.name || "Error",
+    code: error.code
+  })
+
+  if (res.headersSent) {
+    return
+  }
+
+  return res.status(status).json({
+    error: status < 500 ? "Invalid request" : "Internal server error"
+  })
+})
+
 /* ===================================
    SERVER
 =================================== */
 
 const PORT = Number(process.env.PORT) || 5000
 
-app.listen(PORT, () => {
+const server = app.listen(PORT, () => {
   console.log(`Server running on port ${PORT}`)
 })
+
+const shutdown = () => {
+  server.close(async () => {
+    if (databasePool) {
+      await databasePool.end()
+    }
+    process.exit(0)
+  })
+}
+
+process.once("SIGINT", shutdown)
+process.once("SIGTERM", shutdown)

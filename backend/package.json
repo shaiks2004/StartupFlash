@@ -4,20 +4,32 @@
   "description": "",
   "main": "server.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
-    "start": "node server.js"
+    "test": "node --require ./tests/unit-preload.js --test ./tests/article-api.test.js ./tests/category-api.test.js ./tests/database-config.test.js ./tests/media-delivery.test.js ./tests/migration-importer.test.js ./tests/migration-integration.test.js ./tests/migration-parser.test.js ./tests/migration-transform.test.js ./tests/schema-foundation.test.js ./tests/submission-api.test.js ./tests/test-database-url.test.js ./tests/tigris-uploader.test.js",
+    "test:integration": "node --test ./integration/article-api-readonly.js",
+    "start": "node server.js",
+    "dev:worker": "wrangler dev --config wrangler.jsonc",
+    "db:migrate": "node database/migrate.js",
+    "db:verify": "node database/verify.js",
+    "migration:dry-run": "node ../migration/scripts/dry-run.js",
+    "test:worker": "node --test ./tests/worker-runtime.test.js"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "type": "commonjs",
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1188.0",
+    "@smithy/fetch-http-handler": "^5.8.1",
     "axios": "^1.16.0",
     "cors": "^2.8.6",
     "dotenv": "^17.4.2",
-    "express": "^5.2.1"
+    "express": "^5.2.1",
+    "pg": "^8.23.1"
   },
   "engines": {
     "node": ">=20 <21"
+  },
+  "devDependencies": {
+    "wrangler": "^4.173.1"
   }
 }

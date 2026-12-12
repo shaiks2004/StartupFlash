@@ -1,0 +1,21 @@
+{
+  "$schema": "https://developers.cloudflare.com/workers/wrangler/config-schema.json",
+  "name": "startupflash-api",
+  "main": "./worker.mjs",
+  "compatibility_date": "2026-12-12",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "vars": {
+    "CORS_ORIGIN": "https://startupflash.in",
+    "TIGRIS_BUCKET_NAME": "startupflash-media",
+    "TIGRIS_ENDPOINT": "https://t3.storage.dev",
+    "TIGRIS_REGION": "auto",
+    "WP_BASE_URL": "https://cms.thestartupflash.in/wp-json/wp/v2"
+  },
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "00000000000000000000000000000000"
+    }
+  ]
+}
