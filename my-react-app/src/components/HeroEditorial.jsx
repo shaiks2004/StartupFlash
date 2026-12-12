@@ -2,7 +2,13 @@ import { useState } from "react"
 import { Link } from "react-router-dom"
 import { ArrowUpRight, Dot } from "lucide-react"
 import { formatDate } from "../utils/content"
-import { getFeaturedImage, getPrimaryCategory, getReadTime } from "../utils/wp"
+import {
+  getAuthorName,
+  getExcerpt,
+  getFeaturedImage,
+  getPrimaryCategory,
+  getReadTime
+} from "../utils/wp"
 import "../styles/components/hero-editorial.css"
 
 function HeroEditorial({ hero, topStories = [] }) {
@@ -14,7 +20,7 @@ function HeroEditorial({ hero, topStories = [] }) {
 
   const heroImage = heroImageFailed ? "" : getFeaturedImage(hero)
   const heroCategory = getPrimaryCategory(hero)
-  const heroReadTime = getReadTime(hero.content?.rendered || "")
+  const heroReadTime = getReadTime(hero.contentHtml || hero.excerpt || "")
 
   return (
     <section className="editorial-hero">
@@ -23,9 +29,8 @@ function HeroEditorial({ hero, topStories = [] }) {
           {heroImage ? (
             <img
               src={heroImage}
-              alt={hero.title?.rendered || "Top story image"}
+              alt={hero.title || "Top story image"}
               loading="eager"
-              fetchPriority="high"
               decoding="async"
               onError={() => setHeroImageFailed(true)}
             />
@@ -37,14 +42,14 @@ function HeroEditorial({ hero, topStories = [] }) {
         <div className="editorial-content">
           <div className="editorial-tags">
             <span>{heroCategory}</span>
-            <span>Cover Story</span>
+            <span>Latest</span>
           </div>
-          <h1 dangerouslySetInnerHTML={{ __html: hero.title?.rendered || "Untitled story" }} />
-          <p dangerouslySetInnerHTML={{ __html: hero.excerpt?.rendered || "A curated analysis from StartupFlash." }} />
+          <h1>{hero.title || "Untitled story"}</h1>
+          <p>{getExcerpt(hero) || "A curated analysis from StartupFlash."}</p>
           <div className="editorial-meta">
-            <strong>{hero._embedded?.author?.[0]?.name || "StartupFlash"}</strong>
+            <strong>{getAuthorName(hero)}</strong>
             <span><Dot size={14} aria-hidden="true" /></span>
-            <span>{formatDate(hero.date)}</span>
+            <span>{formatDate(hero.publishedAt)}</span>
             <span>{heroReadTime}</span>
           </div>
         </div>
@@ -67,14 +72,10 @@ function HeroEditorial({ hero, topStories = [] }) {
               <span className="story-category">
                 {getPrimaryCategory(story)}
               </span>
-              <h4
-                dangerouslySetInnerHTML={{
-                  __html: story.title?.rendered || "Untitled story"
-                }}
-              />
+              <h4>{story.title || "Untitled story"}</h4>
               <div className="story-meta">
-                {story._embedded?.author?.[0]?.name || "StartupFlash"} <Dot size={12} aria-hidden="true" /> {getReadTime(
-                  story.content?.rendered || ""
+                {getAuthorName(story)} <Dot size={12} aria-hidden="true" /> {getReadTime(
+                  story.contentHtml || story.excerpt || ""
                 )}
               </div>
             </div>

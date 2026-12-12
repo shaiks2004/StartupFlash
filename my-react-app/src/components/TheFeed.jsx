@@ -2,7 +2,7 @@ import { ArrowUpRight } from "lucide-react"
 import ArticleCard from "./ArticleCard"
 import LoadingSkeleton from "./LoadingSkeleton"
 
-function TheFeed({ posts = [], loading, error }) {
+function TheFeed({ posts = [], loading, error, hasMore, onLoadMore }) {
   return (
     <section className="feed-section">
       <div className="feed-header">
@@ -30,6 +30,16 @@ function TheFeed({ posts = [], loading, error }) {
       </div>
       {!loading && !error && posts.length === 0 && (
         <p className="error-text">No stories available yet.</p>
+      )}
+      {!error && posts.length > 0 && hasMore && (
+        <button
+          className="feed-load-more"
+          type="button"
+          onClick={onLoadMore}
+          disabled={loading}
+        >
+          {loading ? "Loading..." : "Load more stories"}
+        </button>
       )}
     </section>
   )

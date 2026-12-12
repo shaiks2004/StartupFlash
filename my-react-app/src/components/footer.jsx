@@ -1,7 +1,10 @@
 import { Link } from "react-router-dom"
+import { useCategories } from "../hooks/useCategories"
 import "../styles/components/footer.css"
 
 function Footer() {
+  const { categories } = useCategories()
+
   return (
     <footer className="footer">
       <div className="footer-top">
@@ -16,11 +19,14 @@ function Footer() {
         <div className="footer-links">
           <div>
             <h4>Sections</h4>
-            <Link to="/funding">Funding</Link>
-            <Link to="/startup-stories">Startup Stories</Link>
-            <Link to="/founders">Founders</Link>
-            <Link to="/ai">AI</Link>
-            <Link to="/insights">Insights</Link>
+            {categories.map((category) => (
+              <Link
+                key={category.id || category.slug}
+                to={`/category/${encodeURIComponent(category.slug)}`}
+              >
+                {category.name}
+              </Link>
+            ))}
           </div>
 
           <div>
@@ -47,7 +53,7 @@ function Footer() {
       </div>
 
       <div className="footer-bottom">
-        <p>� 2026 StartupFlash. All rights reserved.</p>
+        <p>© 2026 StartupFlash. All rights reserved.</p>
         <div>
           <Link to="/privacy#privacy-policy">Privacy Policy</Link>
           <Link to="/terms#terms">Terms / Disclaimer</Link>

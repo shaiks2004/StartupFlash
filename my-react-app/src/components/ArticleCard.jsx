@@ -1,19 +1,18 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import { Dot } from "lucide-react";
 import { formatDate } from "../utils/content";
-import { getFeaturedImage, getPrimaryCategory } from "../utils/wp";
+import { getAuthorName, getExcerpt, getFeaturedImage, getPrimaryCategory } from "../utils/wp";
 import "../styles/components/article-card.css";
 
 const DEFAULT_IMAGE = "/flash.png"; // Put flash.png inside public/
 
 function ArticleCard({ post, variant = "default" }) {
-  const [imageSrc, setImageSrc] = useState(DEFAULT_IMAGE);
-
-  useEffect(() => {
-    const featuredImage = getFeaturedImage(post);
-    setImageSrc(featuredImage || DEFAULT_IMAGE);
-  }, [post]);
+  const [failedImageId, setFailedImageId] = useState(null);
+  const featuredImage = getFeaturedImage(post);
+  const imageSrc = failedImageId === post.id
+    ? DEFAULT_IMAGE
+    : featuredImage || DEFAULT_IMAGE;
 
   const category = getPrimaryCategory(post);
 
@@ -23,12 +22,12 @@ function ArticleCard({ post, variant = "default" }) {
         <div className="article-media">
           <img
             src={imageSrc}
-            alt={post.title?.rendered || "Article image"}
+            alt={post.title || "Article image"}
             loading="lazy"
             decoding="async"
             width="768"
             height="432"
-            onError={() => setImageSrc(DEFAULT_IMAGE)}
+            onError={() => setFailedImageId(post.id)}
           />
         </div>
 
@@ -37,32 +36,21 @@ function ArticleCard({ post, variant = "default" }) {
             {category || "Startup"}
           </span>
 
-          <h3
-            className="article-title"
-            dangerouslySetInnerHTML={{
-              __html: post.title?.rendered || "Untitled story",
-            }}
-          />
+          <h3 className="article-title">{post.title || "Untitled story"}</h3>
 
-          <p
-            className="article-excerpt"
-            dangerouslySetInnerHTML={{
-              __html:
-                post.excerpt?.rendered ||
-                "Read the latest startup and technology insights from StartupFlash.",
-            }}
-          />
+          <p className="article-excerpt">
+            {getExcerpt(post) ||
+              "Read the latest startup and technology insights from StartupFlash."}
+          </p>
 
           <div className="article-meta">
-            <span>
-              {post._embedded?.author?.[0]?.name || "StartupFlash"}
-            </span>
+            <span>{getAuthorName(post)}</span>
 
             <span>
               <Dot size={14} aria-hidden="true" />
             </span>
 
-            <span>{formatDate(post.date)}</span>
+            <span>{formatDate(post.publishedAt)}</span>
           </div>
         </div>
       </Link>

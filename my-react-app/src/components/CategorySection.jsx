@@ -4,10 +4,10 @@ import { usePosts } from "../hooks/usePosts"
 import ArticleCard from "./ArticleCard"
 import LoadingSkeleton from "./LoadingSkeleton"
 
-function CategorySection({ title, categoryId, slug }) {
+function CategorySection({ title, slug }) {
   const { posts, loading, error } = usePosts({
-    categories: categoryId,
-    per_page: 4
+    category: slug,
+    limit: 4
   })
 
   return (

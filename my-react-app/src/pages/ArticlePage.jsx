@@ -11,8 +11,15 @@ import {
   formatDate,
   insertInlineAdAfterFirstParagraph
 } from "../utils/content"
-import { getCategoryIds, getFeaturedImage, getReadTime, stripHtml } from "../utils/wp"
-import { getPageUrl } from "../utils/site"
+import {
+  getAuthorName,
+  getCategorySlugs,
+  getFeaturedImage,
+  getReadTime,
+  getTrustedImageUrl,
+  stripHtml
+} from "../utils/wp"
+import { getPageUrl, SITE_URL } from "../utils/site"
 import ProgressBar from "../components/ProgressBar"
 import LoadingSkeleton from "../components/LoadingSkeleton"
 import ArticleCard from "../components/ArticleCard"
@@ -21,6 +28,37 @@ import "../styles/pages/article.css"
 import "../styles/components/card-utilities.css"
 import "../styles/components/ad-banner-slot.css"
 
+const CANONICAL_ORIGIN = SITE_URL
+
+function getArticleCanonical(article) {
+  const fallback = `${CANONICAL_ORIGIN}/article/${encodeURIComponent(article.slug)}`
+  const value = article.seo?.canonicalUrl
+  if (typeof value !== "string" || Array.from(value).some((character) => {
+    const code = character.charCodeAt(0)
+    return code <= 0x20 || code === 0x7f
+  })) {
+    return fallback
+  }
+
+  try {
+    const candidate = new URL(value)
+    const expected = new URL(fallback)
+    if (candidate.protocol === "https:"
+      && candidate.origin === expected.origin
+      && candidate.pathname === expected.pathname
+      && !candidate.search
+      && !candidate.hash
+      && !candidate.username
+      && !candidate.password) {
+      return candidate.href
+    }
+  } catch {
+    return fallback
+  }
+
+  return fallback
+}
+
 function ArticlePage() {
   const { slug } = useParams()
   const { post, loading, error } = usePost({ slug })
@@ -28,18 +66,41 @@ function ArticlePage() {
 
   const sanitized = useMemo(() => {
     const { content, hero } = extractHeroImageFromContent(
-      post?.content?.rendered || ""
+      post?.contentHtml || ""
     )
     const withAd = insertInlineAdAfterFirstParagraph(content)
-    const clean = DOMPurify.sanitize(withAd)
-    return { ...buildContentWithToc(clean), hero }
+    const clean = DOMPurify.sanitize(withAd, { USE_PROFILES: { html: true } })
+    const parsed = new DOMParser().parseFromString(clean, "text/html")
+
+    parsed.querySelectorAll("style").forEach((style) => style.remove())
+    parsed.querySelectorAll("[style]").forEach((element) => {
+      element.removeAttribute("style")
+    })
+    parsed.querySelectorAll("img").forEach((image) => {
+      const source = getTrustedImageUrl(image.getAttribute("src"))
+      if (source) image.setAttribute("src", source)
+      else image.removeAttribute("src")
+      image.removeAttribute("srcset")
+    })
+    parsed.querySelectorAll("source").forEach((source) => {
+      source.removeAttribute("src")
+      source.removeAttribute("srcset")
+    })
+    parsed.querySelectorAll("video[poster]").forEach((video) => {
+      video.removeAttribute("poster")
+    })
+
+    return {
+      ...buildContentWithToc(parsed.body.innerHTML),
+      hero: hero ? { ...hero, src: getTrustedImageUrl(hero.src) || "" } : null
+    }
   }, [post])
 
-  const primaryCategoryId = post?.categories?.[0] || getCategoryIds(post)[0]
+  const primaryCategorySlug = getCategorySlugs(post)[0]
   const { posts: relatedPosts } = usePosts({
-    categories: primaryCategoryId,
-    per_page: 6,
-    enabled: Boolean(primaryCategoryId)
+    category: primaryCategorySlug,
+    limit: 6,
+    enabled: Boolean(primaryCategorySlug)
   })
 
   if (loading) {
@@ -50,14 +111,23 @@ function ArticlePage() {
     return <p className="error-text">Unable to load article.</p>
   }
 
-  const readTime = getReadTime(post.content?.rendered || "")
-  const canonical = getPageUrl(`/article/${slug}`)
-  const articleTitle = stripHtml(post.title?.rendered || "Untitled story")
-  const description = stripHtml(post.excerpt?.rendered || "")
+  const readTime = getReadTime(post.contentHtml || "")
+  const canonical = getArticleCanonical(post)
+  const articleTitle = stripHtml(post.seo?.title || post.title || "Untitled story")
+  const description = stripHtml(post.seo?.description || post.excerpt || "")
+  const openGraphTitle = stripHtml(post.seo?.openGraph?.title || articleTitle)
+  const openGraphDescription = stripHtml(
+    post.seo?.openGraph?.description || description
+  )
   const encodedShareUrl = encodeURIComponent(canonical)
   const encodedShareTitle = encodeURIComponent(articleTitle)
   const whatsappMessage = encodeURIComponent(`${articleTitle}\n${canonical}`)
-  const heroImage = heroFailed ? "" : getFeaturedImage(post) || sanitized.hero?.src || ""
+  const heroImage = heroFailed
+    ? ""
+    : getFeaturedImage(post)
+      || getTrustedImageUrl(post.seo?.openGraph?.imageUrl)
+      || getTrustedImageUrl(sanitized.hero?.src)
+  const robotsDirectives = post.seo?.robotsDirectives || []
   const related = relatedPosts.filter((item) => item.id !== post.id).slice(0, 3)
   const showRelated = related.length >= 3
   const jsonLd = {
@@ -65,18 +135,18 @@ function ArticlePage() {
     "@type": "NewsArticle",
     headline: articleTitle,
     image: heroImage ? [heroImage] : undefined,
-    datePublished: post.date,
-    dateModified: post.modified || post.date,
+    datePublished: post.publishedAt,
+    dateModified: post.modifiedAt || post.publishedAt,
     author: {
       "@type": "Person",
-      name: post._embedded?.author?.[0]?.name || "StartupFlash"
+      name: getAuthorName(post)
     },
     publisher: {
       "@type": "Organization",
       name: "StartupFlash",
       logo: {
         "@type": "ImageObject",
-        url: "https://thestartupflash.in/wp-content/uploads/2026/05/cropped-Startup-flash-new-logo-150x76.jpeg"
+        url: getPageUrl("/Logo.jpeg")
       }
     },
     mainEntityOfPage: canonical || undefined
@@ -95,19 +165,26 @@ function ArticlePage() {
         <meta name="description" content={description} />
         <meta property="og:type" content="article" />
         <meta property="og:site_name" content="StartupFlash" />
-        <meta property="og:title" content={articleTitle} />
-        <meta property="og:description" content={description} />
+        <meta property="og:title" content={openGraphTitle} />
+        <meta property="og:description" content={openGraphDescription} />
         {heroImage && <meta property="og:image" content={heroImage} />}
+        {robotsDirectives.length > 0 && (
+          <meta name="robots" content={robotsDirectives.join(", ")} />
+        )}
         {canonical && <meta property="og:url" content={canonical} />}
         <meta name="twitter:card" content="summary_large_image" />
         <meta name="twitter:title" content={articleTitle} />
         <meta name="twitter:description" content={description} />
         {heroImage && <meta name="twitter:image" content={heroImage} />}
-        {post.date && <meta property="article:published_time" content={post.date} />}
-        {post.modified && <meta property="article:modified_time" content={post.modified} />}
+        {post.publishedAt && (
+          <meta property="article:published_time" content={post.publishedAt} />
+        )}
+        {post.modifiedAt && (
+          <meta property="article:modified_time" content={post.modifiedAt} />
+        )}
         <meta
           property="article:author"
-          content={post._embedded?.author?.[0]?.name || "StartupFlash"}
+          content={getAuthorName(post)}
         />
         {canonical && <link rel="canonical" href={canonical} />}
         <script type="application/ld+json">
@@ -121,18 +198,18 @@ function ArticlePage() {
         <Link to="/" className="back-link">
           <ArrowLeft size={14} aria-hidden="true" /> Back to home
         </Link>
-        <h1 dangerouslySetInnerHTML={{ __html: post.title?.rendered || "Untitled story" }} />
+        <h1>{post.title || "Untitled story"}</h1>
         <div className="article-meta">
-          <span>{post._embedded?.author?.[0]?.name || "StartupFlash"}</span>
+          <span>{getAuthorName(post)}</span>
           <span><Dot size={14} aria-hidden="true" /></span>
-          <span>{formatDate(post.date)}</span>
+          <span>{formatDate(post.publishedAt)}</span>
           <span><Dot size={14} aria-hidden="true" /></span>
           <span>{readTime}</span>
         </div>
         {heroImage && (
           <img
             src={heroImage}
-            alt={sanitized.hero?.alt || post.title?.rendered || "Article hero image"}
+            alt={sanitized.hero?.alt || post.title || "Article hero image"}
             loading="lazy"
             decoding="async"
             onError={() => setHeroFailed(true)}
@@ -221,7 +298,7 @@ function ArticlePage() {
       <div className="article-author">
         <div>
           <p>Written by</p>
-          <h4>{post._embedded?.author?.[0]?.name || "StartupFlash"}</h4>
+          <h4>{getAuthorName(post)}</h4>
         </div>
         <span>StartupFlash Editorial</span>
       </div>

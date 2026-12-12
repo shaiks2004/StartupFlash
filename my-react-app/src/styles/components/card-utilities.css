@@ -17,6 +17,23 @@
   margin: var(--space-1) 0 0;
 }
 
+.feed-load-more {
+  display: block;
+  margin: 24px auto 0;
+  padding: 12px 20px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--paper);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.feed-load-more:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+
 .category-section {
   margin: var(--space-7) 0;
 }

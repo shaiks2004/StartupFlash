@@ -1,29 +1,32 @@
 import { useEffect, useMemo, useState } from "react"
-import { getPosts } from "../services/api"
+import { getArticles } from "../services/api"
 
-const DEFAULT_PER_PAGE = 9
+const DEFAULT_LIMIT = 9
 
 export const usePosts = (params = {}) => {
-  const { enabled = true, ...queryBase } = params
-  const initialPage = params.page || 1
-  const perPage = params.per_page || DEFAULT_PER_PAGE
+  const {
+    enabled = true,
+    page: initialPage = 1,
+    limit = DEFAULT_LIMIT,
+    ...filterParams
+  } = params
+  const filtersKey = JSON.stringify(filterParams)
+  const queryBase = useMemo(() => JSON.parse(filtersKey), [filtersKey])
 
   const [posts, setPosts] = useState([])
-  const [page, setPage] = useState(initialPage)
+  const [pageState, setPageState] = useState({ key: filtersKey, page: initialPage })
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState("")
   const [hasMore, setHasMore] = useState(true)
+  const [pagination, setPagination] = useState(null)
 
-  const paramsKey = useMemo(() => JSON.stringify(queryBase), [queryBase])
+  const paramsKey = `${filtersKey}:${limit}`
+  const page = pageState.key === paramsKey ? pageState.page : initialPage
 
   const queryParams = useMemo(
-    () => ({ ...queryBase, page, per_page: perPage }),
-    [paramsKey, page, perPage]
+    () => ({ ...queryBase, page, limit }),
+    [queryBase, page, limit]
   )
-
-  useEffect(() => {
-    setPage(initialPage)
-  }, [paramsKey, initialPage])
 
   useEffect(() => {
     let isMounted = true
@@ -32,6 +35,7 @@ export const usePosts = (params = {}) => {
       if (!enabled) {
         setPosts([])
         setHasMore(false)
+        setPagination(null)
         setLoading(false)
         return
       }
@@ -39,19 +43,20 @@ export const usePosts = (params = {}) => {
         setLoading(true)
         setError("")
 
-        const data = await getPosts(queryParams)
+        const response = await getArticles(queryParams)
 
         if (!isMounted) {
           return
         }
 
         if (page === initialPage) {
-          setPosts(data)
+          setPosts(response.data)
         } else {
-          setPosts((prev) => [...prev, ...data])
+          setPosts((prev) => [...prev, ...response.data])
         }
 
-        setHasMore(Array.isArray(data) && data.length === perPage)
+        setPagination(response.pagination)
+        setHasMore(response.pagination.hasMore)
       } catch (err) {
         if (isMounted) {
           setError(err.message || "Failed to load posts")
@@ -68,17 +73,20 @@ export const usePosts = (params = {}) => {
     return () => {
       isMounted = false
     }
-  }, [queryParams, page, perPage, initialPage])
+  }, [queryParams, page, initialPage, enabled])
 
   const loadMore = () => {
     if (!loading && hasMore) {
-      setPage((prev) => prev + 1)
+      setPageState((previous) => ({
+        key: paramsKey,
+        page: (previous.key === paramsKey ? previous.page : initialPage) + 1
+      }))
     }
   }
 
   const reset = () => {
-    setPage(initialPage)
+    setPageState({ key: paramsKey, page: initialPage })
   }
 
-  return { posts, loading, error, hasMore, loadMore, reset, page }
+  return { posts, loading, error, hasMore, loadMore, reset, page, pagination }
 }

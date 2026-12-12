@@ -1,19 +1,18 @@
 import { useEffect, useRef, useState } from "react"
 import { NavLink } from "react-router-dom"
 import { Menu, Search, X } from "lucide-react"
+import { useCategories } from "../hooks/useCategories"
 import "../styles/components/header.css"
 
-const NAV_ITEMS = [
-  { label: "Home", to: "/" },
-  { label: "Flash View", to: "/flash-view" },
-  { label: "Metrics", to: "/metrics" },
-  { label: "Funding", to: "/funding" },
-  { label: "Founders", to: "/founders" },
-  { label: "Companies", to: "/companies" },
-  { label: "Library", to: "/library" }
-]
-
 function Header({ onSearchOpen }) {
+  const { categories } = useCategories()
+  const navItems = [
+    { label: "Home", to: "/" },
+    ...categories.map((category) => ({
+      label: category.name,
+      to: `/category/${encodeURIComponent(category.slug)}`
+    }))
+  ]
   const [scrolled, setScrolled] = useState(false)
   const [mobileMenu, setMobileMenu] = useState(false)
   const [logoError, setLogoError] = useState(false)
@@ -106,7 +105,7 @@ function Header({ onSearchOpen }) {
         </NavLink>
 
         <nav className="desktop-nav" aria-label="Primary navigation">
-          {NAV_ITEMS.map((item) => (
+          {navItems.map((item) => (
             <NavLink
               key={item.to}
               to={item.to}
@@ -164,7 +163,7 @@ function Header({ onSearchOpen }) {
             ref={mobilePanelRef}
           >
             <nav className="mobile-nav" id="mobile-nav" aria-label="Mobile navigation">
-              {NAV_ITEMS.map((item) => (
+              {navItems.map((item) => (
                 <NavLink
                   key={item.to}
                   to={item.to}

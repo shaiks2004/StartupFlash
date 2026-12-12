@@ -1,52 +1,57 @@
-const isValidHttpUrl = (value = "") => {
-  if (!value) {
-    return false
-  }
-
-  try {
-    const url = new URL(value)
-    return url.protocol === "http:" || url.protocol === "https:"
-  } catch {
-    return false
-  }
-}
+import { getTrustedPublicMediaUrl } from "./media-url"
+import {
+  getWordPressMediaDeliveryUrl,
+  resolveMediaDeliveryUrl
+} from "../services/api"
 
 export const stripHtml = (html = "") =>
   html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim()
 
-export const getFeaturedImage = (post) => {
-  const media = post?._embedded?.["wp:featuredmedia"]?.[0]
-  const featuredImage =
-    media?.media_details?.sizes?.medium_large?.source_url || media?.source_url
+export const getFeaturedImage = (article) => {
+  const featuredImage = article?.featuredImage?.mediaUrl
+  const deliveredFeaturedImage = resolveMediaDeliveryUrl(featuredImage)
+  if (deliveredFeaturedImage) return deliveredFeaturedImage
 
-  if (isValidHttpUrl(featuredImage)) {
-    return featuredImage
-  }
+  const publicFeaturedImage = article?.featuredImage?.publicUrl
+  const trustedFeaturedImage = getTrustedPublicMediaUrl(publicFeaturedImage)
+  if (trustedFeaturedImage) return trustedFeaturedImage
 
-  const contentImage = post?.content?.rendered?.match(
+  const contentImage = article?.contentHtml?.match(
     /<img[^>]+src=["']([^"']+)["']/i
   )?.[1]
-
-  return isValidHttpUrl(contentImage) ? contentImage : ""
+  return getWordPressMediaDeliveryUrl(contentImage)
+    || getTrustedPublicMediaUrl(contentImage)
+    || ""
 }
 
-export const getAuthorName = (post) =>
-  post?._embedded?.author?.[0]?.name || "StartupFlash"
+export const getTrustedImageUrl = (value) =>
+  resolveMediaDeliveryUrl(value)
+  || getWordPressMediaDeliveryUrl(value)
+  || getTrustedPublicMediaUrl(value)
 
-export const getCategoryNames = (post) =>
-  post?._embedded?.["wp:term"]?.[0]?.map((term) => term.name) || []
+export const getAuthorName = (article) =>
+  article?.author?.displayName || "StartupFlash"
 
-export const getCategorySlugs = (post) =>
-  post?._embedded?.["wp:term"]?.[0]?.map((term) => term.slug) || []
+export const getCategoryNames = (article) =>
+  Array.isArray(article?.categories)
+    ? article.categories.map((category) => category?.name).filter(Boolean)
+    : []
 
-export const getCategoryIds = (post) =>
-  post?._embedded?.["wp:term"]?.[0]?.map((term) => term.id) || []
+export const getCategorySlugs = (article) =>
+  Array.isArray(article?.categories)
+    ? article.categories.map((category) => category?.slug).filter(Boolean)
+    : []
 
-export const getPrimaryCategory = (post) =>
-  getCategoryNames(post)[0] || "Startup"
+export const getCategoryIds = (article) =>
+  Array.isArray(article?.categories)
+    ? article.categories.map((category) => category?.id).filter(Boolean)
+    : []
 
-export const getExcerpt = (post) =>
-  stripHtml(post?.excerpt?.rendered || "")
+export const getPrimaryCategory = (article) =>
+  getCategoryNames(article)[0] || "Startup"
+
+export const getExcerpt = (article) =>
+  stripHtml(article?.excerpt || "")
 
 export const getReadTime = (content = "") => {
   const words = stripHtml(content).split(" ").filter(Boolean).length
@@ -54,16 +59,16 @@ export const getReadTime = (content = "") => {
   return `${minutes} min`
 }
 
-export const normalizePost = (post) => ({
-  id: post?.id,
-  slug: post?.slug,
-  title: post?.title?.rendered || "",
-  excerpt: getExcerpt(post),
-  content: post?.content?.rendered || "",
-  date: post?.date,
-  author: getAuthorName(post),
-  category: getPrimaryCategory(post),
-  categories: getCategoryNames(post),
-  image: getFeaturedImage(post),
-  raw: post
+export const normalizePost = (article) => ({
+  id: article?.id,
+  slug: article?.slug,
+  title: article?.title || "",
+  excerpt: getExcerpt(article),
+  content: article?.contentHtml || "",
+  date: article?.publishedAt,
+  author: getAuthorName(article),
+  category: getPrimaryCategory(article),
+  categories: getCategoryNames(article),
+  image: getFeaturedImage(article),
+  raw: article
 })

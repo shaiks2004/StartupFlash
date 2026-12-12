@@ -13,32 +13,17 @@ import "../styles/pages/home.css"
 import "../styles/components/card-utilities.css"
 import "../styles/components/ad-banner-slot.css"
 
-const CATEGORY_SECTIONS = [
-  { slug: "funding", title: "Funding" },
-  { slug: "founders", title: "Founders" },
-  { slug: "startup-stories", title: "Startup Stories" },
-  { slug: "companies", title: "Companies" },
-  { slug: "ai", title: "AI" },
-  { slug: "insights", title: "Insights" }
-]
-
 function Home() {
-  const { posts, loading, error } = usePosts({ per_page: 12 })
+  const { posts, loading, error, hasMore, loadMore } = usePosts({ limit: 12 })
   const { categories } = useCategories()
 
   const hero = posts?.[0]
   const topStories = posts?.slice(1, 4) || []
 
   const tickerItems = useMemo(
-    () => posts.map((post) => post.title?.rendered || "").filter(Boolean),
+    () => posts.map((post) => post.title || "").filter(Boolean),
     [posts]
   )
-
-  const sectionMap = useMemo(() => {
-    const map = new Map()
-    categories.forEach((category) => map.set(category.slug, category.id))
-    return map
-  }, [categories])
 
   return (
     <div className="home">
@@ -62,23 +47,21 @@ function Home() {
       {!loading && !error && !hero && (
         <p className="error-text">No featured stories are available yet.</p>
       )}
-      <TheFeed posts={posts} loading={loading} error={error} />
+      <TheFeed
+        posts={posts}
+        loading={loading}
+        error={error}
+        hasMore={hasMore}
+        onLoadMore={loadMore}
+      />
 
-      {CATEGORY_SECTIONS.map((section) => {
-        const categoryId = sectionMap.get(section.slug)
-        if (!categoryId) {
-          return null
-        }
-
-        return (
-          <CategorySection
-            key={section.slug}
-            title={section.title}
-            slug={section.slug}
-            categoryId={categoryId}
-          />
-        )
-      })}
+      {categories.map((category) => (
+        <CategorySection
+          key={category.id || category.slug}
+          title={category.name}
+          slug={category.slug}
+        />
+      ))}
       <AdBanner variant="leaderboard" />
       <Newsletter />
     </div>

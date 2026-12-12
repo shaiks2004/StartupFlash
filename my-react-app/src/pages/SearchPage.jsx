@@ -15,7 +15,7 @@ const useQuery = () => {
 function SearchPage() {
   const query = useQuery()
   const term = query.get("q") || ""
-  const { results, loading, error } = useSearch(term, { per_page: 12 })
+  const { results, loading, error, hasMore, loadMore } = useSearch(term, { limit: 12 })
 
   return (
     <section className="search-page">
@@ -42,6 +42,11 @@ function SearchPage() {
 
       {!loading && term && results.length === 0 && (
         <p className="error-text">No stories matched your search.</p>
+      )}
+      {hasMore && (
+        <button className="load-more" onClick={loadMore} type="button">
+          Load more
+        </button>
       )}
     </section>
   )

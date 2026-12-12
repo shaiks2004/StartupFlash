@@ -9,7 +9,7 @@ import "../styles/components/search-modal.css"
 function SearchModal({ open, onClose }) {
   const [query, setQuery] = useState("")
   const debounced = useDebouncedValue(query)
-  const { results, loading } = useSearch(debounced, { per_page: 6 })
+  const { results, loading } = useSearch(debounced, { limit: 6, enabled: open })
   const navigate = useNavigate()
   const panelRef = useRef(null)
   const lastFocusedRef = useRef(null)
@@ -114,12 +114,8 @@ function SearchModal({ open, onClose }) {
                 to={`/article/${post.slug}`}
                 onClick={onClose}
               >
-                <span
-                  dangerouslySetInnerHTML={{
-                    __html: post.title?.rendered || "Untitled story"
-                  }}
-                />
-                <em>{formatDate(post.date)}</em>
+                <span>{post.title || "Untitled story"}</span>
+                <em>{formatDate(post.publishedAt)}</em>
               </Link>
             ))
           )}

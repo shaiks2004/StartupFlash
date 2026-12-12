@@ -22,6 +22,12 @@
     RewriteRule ^article/([A-Za-z0-9-]+)/?$ article-meta.php?slug=$1 [L,QSA]
 
     # --------------------------------------------------
+    # DYNAMIC XML SITEMAP
+    # --------------------------------------------------
+
+    RewriteRule ^sitemap\.xml$ sitemap.php [L]
+
+    # --------------------------------------------------
     # EXISTING FILES AND DIRECTORIES
     # --------------------------------------------------
 

@@ -45,6 +45,7 @@ function App() {
           <Route path="/editorial-policy" element={<Policies />} />
           <Route path="/disclaimer" element={<Policies />} />
           <Route path="/terms" element={<Policies />} />
+          <Route path="/category/:categorySlug" element={<CategoryPage />} />
           <Route path="*" element={<NotFound />} />
         </Route>
       </Routes>

@@ -1,8 +1,69 @@
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || (
-  import.meta.env.PROD
-    ? "https://cms.thestartupflash.in/wp-json/wp/v2"
-    : ""
-)
+export function configuredApiOrigin(value) {
+  const configured = typeof value === "string" ? value.trim() : ""
+  if (!configured) return ""
+
+  let url
+  try {
+    url = new URL(configured)
+  } catch {
+    throw new Error("VITE_API_BASE_URL must be an absolute backend origin")
+  }
+  if (!["http:", "https:"].includes(url.protocol)
+    || !url.hostname
+    || url.username
+    || url.password
+    || !["", "/"].includes(url.pathname)
+    || url.search
+    || url.hash) {
+    throw new Error("VITE_API_BASE_URL must contain only the backend origin")
+  }
+  return url.origin
+}
+
+const API_ORIGIN = import.meta.env?.DEV
+  ? ""
+  : configuredApiOrigin(
+    import.meta.env?.VITE_API_BASE_URL || "https://api.startupflash.in"
+  )
+const API_V1_PATH = "/api/v1"
+
+export const resolveMediaDeliveryUrl = (value) => {
+  if (typeof value !== "string"
+    || !/^\/api\/v1\/media\/(?:attachments\/[1-9]\d{0,18}|by-path\?path=[^#]*)$/.test(value)) {
+    return null
+  }
+  return `${API_ORIGIN}${value}`
+}
+
+export const getWordPressMediaDeliveryUrl = (value) => {
+  if (typeof value !== "string" || !value.trim() || value !== value.trim()) return null
+  let pathname
+  try {
+    const url = value.startsWith("/")
+      ? new URL(value, "https://local.invalid")
+      : new URL(value)
+    if (!value.startsWith("/") && !["https:", "http:"].includes(url.protocol)) return null
+    if (!value.startsWith("/") && (url.username || url.password)) return null
+    pathname = url.pathname
+  } catch {
+    return null
+  }
+
+  const marker = "/wp-content/uploads/"
+  const markerIndex = pathname.indexOf(marker)
+  if (markerIndex < 0) return null
+  let relativePath
+  try {
+    relativePath = decodeURIComponent(pathname.slice(markerIndex + marker.length))
+  } catch {
+    return null
+  }
+  if (!relativePath || relativePath.split("/").some((part) => !part || part === "." || part === "..")
+    || relativePath.includes("\\")) {
+    return null
+  }
+  return `${API_ORIGIN}${API_V1_PATH}/media/by-path?path=${encodeURIComponent(relativePath)}`
+}
 
 const cache = new Map()
 const inFlight = new Map()
@@ -18,22 +79,82 @@ const buildQuery = (params = {}) => {
     }
 
     if (Array.isArray(value)) {
-      value.forEach((item) => query.append(key, item))
+      value.forEach((item) => query.append(key, String(item)))
       return
     }
 
-    query.set(key, value)
+    query.set(key, String(value))
   })
 
   return query.toString()
 }
 
+const adaptArticle = (article) => {
+  if (!article || typeof article !== "object" || Array.isArray(article)) {
+    return null
+  }
+
+  const seo = article.seo && typeof article.seo === "object" ? article.seo : null
+  const openGraph = seo?.openGraph && typeof seo.openGraph === "object"
+    ? seo.openGraph
+    : null
+
+  return {
+    ...article,
+    author: article.author && typeof article.author === "object" ? article.author : null,
+    categories: Array.isArray(article.categories) ? article.categories : [],
+    featuredImage: article.featuredImage && typeof article.featuredImage === "object"
+      ? article.featuredImage
+      : null,
+    seo: seo
+      ? {
+          ...seo,
+          openGraph,
+          robotsDirectives: Array.isArray(seo.robotsDirectives) ? seo.robotsDirectives : []
+        }
+      : null
+  }
+}
+
+export const adaptArticleListResponse = (response) => {
+  if (!response || !Array.isArray(response.data) || !response.pagination
+    || typeof response.pagination !== "object") {
+    throw new Error("Invalid article list response")
+  }
+
+  const data = response.data.map(adaptArticle)
+  if (data.some((article) => article === null)) {
+    throw new Error("Invalid article list response")
+  }
+
+  return { data, pagination: response.pagination }
+}
+
+export const adaptArticleDetailResponse = (response) => {
+  const article = adaptArticle(response?.data)
+  if (!article) {
+    throw new Error("Invalid article response")
+  }
+  return article
+}
+
+export const adaptCategoriesResponse = (response) => {
+  if (!response || !Array.isArray(response.data)) {
+    throw new Error("Invalid category response")
+  }
+
+  const categories = response.data
+  if (categories.some((category) =>
+    !category || typeof category !== "object" || Array.isArray(category)
+  )) {
+    throw new Error("Invalid category response")
+  }
+  return categories
+}
+
 const fetchJson = async (path, params, options = {}) => {
-  const requestParams = path.startsWith("/posts")
-    ? { ...params, _embed: 1 }
-    : params
-  const query = buildQuery(requestParams)
-  const url = `${API_BASE_URL}${path}${query ? `?${query}` : ""}`
+  const query = buildQuery(params)
+  const url = `${API_ORIGIN}${path}${query ? `?${query}` : ""}`
   const cacheKey = url
   const now = Date.now()
 
@@ -57,10 +178,10 @@ const fetchJson = async (path, params, options = {}) => {
       response = await fetch(url, { signal: controller.signal })
     } catch (error) {
       if (error.name === "AbortError") {
-        throw new Error("Request timed out")
+        throw new Error("Request timed out", { cause: error })
       }
 
-      throw new Error("Network request failed")
+      throw new Error("Network request failed", { cause: error })
     } finally {
       clearTimeout(timeoutId)
     }
@@ -76,7 +197,7 @@ const fetchJson = async (path, params, options = {}) => {
       throw new Error("Invalid server response")
     }
 
-    if (!Array.isArray(data) && typeof data !== "object") {
+    if (!data || typeof data !== "object" || Array.isArray(data)) {
       throw new Error("Invalid server response")
     }
 
@@ -94,7 +215,7 @@ const fetchJson = async (path, params, options = {}) => {
 }
 
 const postJson = async (path, body) => {
-  const response = await fetch(`${API_BASE_URL}${path}`, {
+  const response = await fetch(`${API_ORIGIN}${path}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body)
@@ -102,7 +223,10 @@ const postJson = async (path, body) => {
 
   const data = await response.json().catch(() => ({}))
   if (!response.ok) {
-    const error = new Error(data.error || data.details || `Request failed: ${response.status}`)
+    const message = typeof data.error === "string"
+      ? data.error
+      : data.error?.message || data.details || `Request failed: ${response.status}`
+    const error = new Error(message)
     error.status = response.status
     throw error
   }
@@ -110,25 +234,25 @@ const postJson = async (path, body) => {
   return data
 }
 
-export const getPosts = (params) => fetchJson("/posts", params)
+export const getArticles = async (params) =>
+  adaptArticleListResponse(await fetchJson(`${API_V1_PATH}/articles`, params))
 
-export const getPostById = (id) => fetchJson(`/posts/${id}`)
+export const getArticleBySlug = async (slug) =>
+  adaptArticleDetailResponse(
+    await fetchJson(`${API_V1_PATH}/articles/${encodeURIComponent(slug)}`)
+  )
 
-export const getPostBySlug = async (slug) => {
-  const data = await fetchJson("/posts", { slug })
-  return data && data.length ? data[0] : null
-}
+export const getCategories = async () =>
+  adaptCategoriesResponse(await fetchJson(`${API_V1_PATH}/categories`))
 
-export const getCategories = () => fetchJson("/categories")
+export const searchArticles = (query, params = {}) =>
+  getArticles({ ...params, search: query })
 
-export const getPostsByCategory = (categoryId, params = {}) =>
-  fetchJson("/posts", { categories: categoryId, ...params })
-
-export const searchPosts = (query, params = {}) =>
-  fetchJson("/posts", { search: query, ...params })
+export const getArticlesByCategory = (categorySlug, params = {}) =>
+  getArticles({ ...params, category: categorySlug })
 
 export const subscribeToNewsletter = (submission) =>
-  postJson("/newsletter", submission)
+  postJson("/api/newsletter", submission)
 
 export const submitFeaturedSubmission = (submission) =>
-  postJson("/get-featured", submission)
+  postJson("/api/get-featured", submission)

@@ -6,8 +6,10 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:cloudflare": "vite build --mode cloudflare",
     "lint": "eslint .",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test:cloudflare": "node --test cloudflare/worker.test.js"
   },
   "dependencies": {
     "dompurify": "^3.4.2",

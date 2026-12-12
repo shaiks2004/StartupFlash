@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react"
-import { getPostById, getPostBySlug } from "../services/api"
+import { getArticleBySlug } from "../services/api"
 
-export const usePost = ({ id, slug }) => {
+export const usePost = ({ slug }) => {
   const [post, setPost] = useState(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState("")
@@ -14,7 +14,7 @@ export const usePost = ({ id, slug }) => {
         setLoading(true)
         setError("")
 
-        const data = id ? await getPostById(id) : await getPostBySlug(slug)
+        const data = await getArticleBySlug(slug)
 
         if (isMounted) {
           setPost(data)
@@ -30,14 +30,14 @@ export const usePost = ({ id, slug }) => {
       }
     }
 
-    if (id || slug) {
+    if (slug) {
       fetchPost()
     }
 
     return () => {
       isMounted = false
     }
-  }, [id, slug])
+  }, [slug])
 
   return { post, loading, error }
 }

@@ -1,4 +1,4 @@
-import { Link, useLocation } from "react-router-dom"
+import { Link, useLocation, useParams } from "react-router-dom"
 import { Helmet } from "react-helmet-async"
 import { useMemo } from "react"
 import { ArrowUpRight } from "lucide-react"
@@ -24,26 +24,25 @@ const CATEGORY_LABELS = {
 
 function CategoryPage() {
   const location = useLocation()
-  const slug = location.pathname.replace("/", "")
+  const { categorySlug } = useParams()
+  const slug = categorySlug || location.pathname.replace(/^\/|\/$/g, "")
   const { categories, loading: categoriesLoading } = useCategories()
 
   const matchedCategory = useMemo(() => {
     return categories.find((category) => category.slug === slug)
   }, [categories, slug])
 
-  const categoryId = matchedCategory?.id
-
   const { posts, loading, error, hasMore, loadMore } = usePosts({
-    categories: categoryId,
-    per_page: 9,
-    enabled: Boolean(categoryId)
+    category: slug,
+    limit: 9,
+    enabled: Boolean(matchedCategory)
   })
 
   const featured = posts[0]
   const topStories = posts.slice(1, 4)
   const rest = posts.slice(4)
 
-  const label = CATEGORY_LABELS[slug] || "Category"
+  const label = matchedCategory?.name || CATEGORY_LABELS[slug] || "Category"
 
   return (
     <section className="category-page">
@@ -80,7 +79,7 @@ function CategoryPage() {
 
       {(categoriesLoading || loading) && <LoadingSkeleton lines={4} />}
       {error && <p className="error-text">{error}</p>}
-      {!categoriesLoading && !categoryId && (
+      {!categoriesLoading && !matchedCategory && (
         <p className="error-text">This section is not available yet.</p>
       )}
 
