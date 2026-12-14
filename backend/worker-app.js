@@ -20,13 +20,29 @@ const { createCategoryService } = require("./services/category.service")
 const { createSitemapService } = require("./services/sitemap.service")
 const { createTigrisMediaService } = require("./services/tigris-media.service")
 
-function createHyperdriveDatabase(connectionString, options = {}) {
-  if (typeof connectionString !== "string" || !connectionString) {
+function createHyperdriveDatabase(connectionStringSource, options = {}) {
+  if (
+    typeof connectionStringSource !== "string" &&
+    typeof connectionStringSource !== "function"
+  ) {
     throw new Error("Cloudflare Hyperdrive binding is required")
   }
 
   const ClientClass = options.Client || Client
   const context = options.context || new AsyncLocalStorage()
+
+  function getConnectionString() {
+    const connectionString =
+      typeof connectionStringSource === "function"
+        ? connectionStringSource()
+        : connectionStringSource
+
+    if (typeof connectionString !== "string" || !connectionString) {
+      throw new Error("Cloudflare Hyperdrive connection string is unavailable")
+    }
+
+    return connectionString
+  }
 
   async function query(text, values) {
     const client = context.getStore()
@@ -35,9 +51,23 @@ function createHyperdriveDatabase(connectionString, options = {}) {
   }
 
   function middleware(_req, res, next) {
-    const client = new ClientClass({ connectionString })
+    let client
+
+    try {
+      // Access Hyperdrive only during request handling.
+      client = new ClientClass({
+        connectionString: getConnectionString()
+      })
+    } catch (error) {
+      console.error("Hyperdrive initialization failed", {
+        message: error.message
+      })
+      return next(new DatabaseUnavailableError())
+    }
+
     client.connect().then(() => {
       let closing
+
       const release = () => {
         if (!closing) {
           closing = client.end().catch((error) => {
@@ -64,6 +94,7 @@ function createHyperdriveDatabase(connectionString, options = {}) {
 
   return { middleware, query }
 }
+
 
 function createWorkerApp({
   env = {},

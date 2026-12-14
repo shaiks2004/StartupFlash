@@ -8,13 +8,6 @@ const {
 const { FetchHttpHandler } = require("@smithy/fetch-http-handler")
 const { mediaRepository } = require("../repositories/media.repository")
 
-const REPO_ROOT = path.resolve(__dirname, "../..")
-const UPLOAD_MANIFEST_PATH = path.join(
-  REPO_ROOT,
-  "migration",
-  "reports",
-  "tigris_upload_manifest.json"
-)
 const ATTACHMENT_KEY_PREFIX = "wordpress/uploads/"
 const INLINE_KEY_PREFIX = "wordpress/inline/"
 const IMAGE_CONTENT_TYPE = /^image\/(?:avif|bmp|gif|jpeg|png|svg\+xml|tiff|webp|x-icon|vnd\.microsoft\.icon)$/i
@@ -83,28 +76,60 @@ function createTigrisMediaClient(env = process.env, options = {}) {
 }
 
 let tigrisConnection
-let uploadManifestPromise
 
 function getTigrisConnection() {
   if (!tigrisConnection) tigrisConnection = createTigrisMediaClient()
   return tigrisConnection
 }
 
-async function getUploadManifest() {
-  if (!uploadManifestPromise) {
-    uploadManifestPromise = fs.readFile(UPLOAD_MANIFEST_PATH, "utf8")
-      .then((contents) => JSON.parse(contents))
-      .catch((error) => {
-        uploadManifestPromise = null
-        throw error
-      })
+function getLocalUploadManifestPath(moduleDirectory =
+  typeof __dirname === "string" ? __dirname : undefined) {
+  if (typeof moduleDirectory !== "string" || !moduleDirectory) {
+    throw new Error(
+      "Tigris upload manifest must be injected when local filesystem paths are unavailable"
+    )
   }
-  const manifest = await uploadManifestPromise
-  if (!manifest || !Array.isArray(manifest.uploaded)) {
-    throw new Error("Tigris upload manifest is invalid")
-  }
-  return manifest
+
+  return path.join(
+    path.resolve(moduleDirectory, "../.."),
+    "migration",
+    "reports",
+    "tigris_upload_manifest.json"
+  )
 }
+
+function createLocalManifestReader({ readFile = fs.readFile, manifestPath } = {}) {
+  let uploadManifestPromise
+
+  return async function getUploadManifest() {
+    if (!uploadManifestPromise) {
+      const resolvedManifestPath = manifestPath === undefined
+        ? getLocalUploadManifestPath()
+        : manifestPath
+      if (typeof resolvedManifestPath !== "string" || !resolvedManifestPath) {
+        throw new Error("A valid local Tigris upload manifest path is required")
+      }
+      if (typeof readFile !== "function") {
+        throw new Error("A filesystem reader is required to load the local Tigris upload manifest")
+      }
+
+      uploadManifestPromise = Promise.resolve()
+        .then(() => readFile(resolvedManifestPath, "utf8"))
+        .then((contents) => JSON.parse(contents))
+        .catch((error) => {
+          uploadManifestPromise = null
+          throw error
+        })
+    }
+    const manifest = await uploadManifestPromise
+    if (!manifest || !Array.isArray(manifest.uploaded)) {
+      throw new Error("Tigris upload manifest is invalid")
+    }
+    return manifest
+  }
+}
+
+const getUploadManifest = createLocalManifestReader()
 
 async function findVerifiedAttachment(record, readManifest = getUploadManifest) {
   const manifest = await readManifest()
@@ -141,14 +166,17 @@ function createTigrisMediaService(repository = mediaRepository, options = {}) {
       return connection
     }
     : getTigrisConnection
-  const readManifest = options.manifest
+  const readManifest = Object.prototype.hasOwnProperty.call(options, "manifest")
     ? async () => {
-      if (!Array.isArray(options.manifest.uploaded)) {
+      if (!options.manifest || !Array.isArray(options.manifest.uploaded)) {
         throw new Error("Tigris upload manifest is invalid")
       }
       return options.manifest
     }
-    : getUploadManifest
+    : createLocalManifestReader({
+      readFile: options.readFile,
+      manifestPath: options.manifestPath
+    })
 
   async function resolveAttachment(attachmentId) {
     if (!/^[1-9]\d{0,18}$/.test(String(attachmentId))) {
@@ -249,6 +277,8 @@ module.exports = {
   MediaRequestError,
   createTigrisMediaClient,
   createTigrisMediaService,
+  createLocalManifestReader,
+  getLocalUploadManifestPath,
   tigrisMediaService,
   validateObjectKey,
   validateRelativeMediaPath

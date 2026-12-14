@@ -11,8 +11,10 @@ const {
 const { createMediaRouter } = require("../routes/media.routes")
 const {
   MediaRequestError,
+  createLocalManifestReader,
   createTigrisMediaClient,
   createTigrisMediaService,
+  getLocalUploadManifestPath,
   validateRelativeMediaPath
 } = require("../services/tigris-media.service")
 const { parseRange } = require("../controllers/media.controller")
@@ -60,6 +62,67 @@ test("only permits the configured Tigris bucket and endpoint", () => {
       && !error.message.includes(env.TIGRIS_ACCESS_KEY_ID)
       && !error.message.includes(env.TIGRIS_SECRET_ACCESS_KEY)
   )
+})
+
+test("uses an injected manifest without reading the local filesystem", async () => {
+  let filesystemRead = false
+  const service = createTigrisMediaService({
+    async findByAttachmentId() {
+      return {
+        legacy_wp_attachment_id: "11",
+        original_relative_path: "2023/03/site-logo.svg",
+        storage_key: "wordpress/uploads/2023/03/site-logo.svg",
+        mime_type: "image/svg+xml",
+        file_size_bytes: "5127"
+      }
+    }
+  }, {
+    manifest: {
+      uploaded: [{
+        source_type: "attachment",
+        attachment_id: "11",
+        relative_path: "2023/03/site-logo.svg",
+        key: "wordpress/uploads/2023/03/site-logo.svg",
+        status: "uploaded_verified"
+      }]
+    },
+    readFile: async () => {
+      filesystemRead = true
+      throw new Error("The filesystem must not be read")
+    }
+  })
+
+  const result = await service.resolveAttachment("11")
+  assert.equal(result.key, "wordpress/uploads/2023/03/site-logo.svg")
+  assert.equal(filesystemRead, false)
+})
+
+test("loads a local manifest in Node.js when no manifest is injected", async () => {
+  const manifestPath = getLocalUploadManifestPath(__dirname)
+  const readManifest = createLocalManifestReader({ manifestPath })
+  const manifest = await readManifest()
+  assert.ok(Array.isArray(manifest.uploaded))
+})
+
+test("requires an injected manifest when a local module path is unavailable", () => {
+  assert.throws(
+    () => getLocalUploadManifestPath(null),
+    /manifest must be injected when local filesystem paths are unavailable/
+  )
+})
+
+test("retains manifest validation for injected manifests", async () => {
+  const service = createTigrisMediaService({
+    async findByAttachmentId() {
+      return {
+        legacy_wp_attachment_id: "11",
+        original_relative_path: "2023/03/site-logo.svg",
+        storage_key: "wordpress/uploads/2023/03/site-logo.svg"
+      }
+    }
+  }, { manifest: null })
+
+  await assert.rejects(service.resolveAttachment("11"), /Tigris upload manifest is invalid/)
 })
 
 test("media repository restricts lookups to verified Tigris upload keys", async () => {
