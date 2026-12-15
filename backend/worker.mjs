@@ -1,6 +1,8 @@
 
 import { env } from "cloudflare:workers";
 import { httpServerHandler } from "cloudflare:node";
+import { GetObjectCommand, HeadObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { FetchHttpHandler } from "@smithy/fetch-http-handler";
 
 import uploadManifest from "../migration/reports/tigris_upload_manifest.json";
 
@@ -34,7 +36,13 @@ const database = createHyperdriveDatabase(
 const app = createWorkerApp({
   env,
   database,
-  manifest: uploadManifest
+  manifest: uploadManifest,
+  s3: {
+    S3Client,
+    HeadObjectCommand,
+    GetObjectCommand,
+    FetchHttpHandler
+  }
 });
 
 app.listen(3000);

@@ -158,4 +158,44 @@ test("Express API runs in the local Cloudflare Workers runtime", {
     headers: { Origin: "https://not-startupflash.example" }
   })
   assert.equal(rejectedOrigin.status, 403)
+
+  const clientInit = await fetch(`${baseUrl}/__test/s3-client-init`)
+  assert.equal(clientInit.status, 200)
+  assert.deepEqual(await clientInit.json(), {
+    bucket: "startupflash-media",
+    runtime: "browser"
+  })
+
+  const mediaSuccess = await fetch(`${baseUrl}/api/v1/media/attachments/4344`)
+  assert.equal(mediaSuccess.status, 200)
+  assert.equal(mediaSuccess.headers.get("content-type"), "image/webp")
+  const contentLength = mediaSuccess.headers.get("content-length")
+  if (contentLength !== null) {
+    assert.equal(contentLength, "12")
+  } else {
+    assert.equal(mediaSuccess.headers.get("transfer-encoding"), "chunked")
+  }
+  assert.equal(mediaSuccess.headers.get("etag"), '"mock-webp-etag"')
+  assert.equal(mediaSuccess.headers.get("x-content-type-options"), "nosniff")
+  assert.deepEqual(
+    new Uint8Array(await mediaSuccess.arrayBuffer()),
+    new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x04, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50])
+  )
+
+  const mediaNotModified = await fetch(`${baseUrl}/api/v1/media/attachments/4344`, {
+    headers: { "If-None-Match": '"mock-webp-etag"' }
+  })
+  assert.equal(mediaNotModified.status, 304)
+
+  const mediaInvalidId = await fetch(`${baseUrl}/api/v1/media/attachments/0`)
+  assert.equal(mediaInvalidId.status, 400)
+  assert.deepEqual(await mediaInvalidId.json(), {
+    error: { code: "invalid_media_id", message: "A valid attachment ID is required" }
+  })
+
+  const mediaMissing = await fetch(`${baseUrl}/api/v1/media/attachments/999999`)
+  assert.equal(mediaMissing.status, 404)
+  assert.deepEqual(await mediaMissing.json(), {
+    error: { code: "media_not_found", message: "Image not found" }
+  })
 })

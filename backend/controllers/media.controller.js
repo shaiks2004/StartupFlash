@@ -1,10 +1,47 @@
 const { DatabaseUnavailableError } = require("../repositories/database.repository")
-const { MediaRequestError, tigrisMediaService } = require("../services/tigris-media.service")
+const { MediaRequestError } = require("../services/tigris-media.core")
 
 function safeErrorCode(error) {
-  return typeof error.code === "string" && /^[A-Z0-9_-]{1,32}$/.test(error.code)
+  return typeof error?.code === "string" && /^[A-Z0-9_-]{1,32}$/.test(error.code)
     ? error.code
     : "UNKNOWN"
+}
+
+function sanitizeErrorMessage(value) {
+  if (typeof value !== "string") return undefined
+  const collapsed = value.replace(/[\r\n\t]+/g, " ").trim()
+  if (!collapsed) return undefined
+  const redacted = collapsed
+    .replace(/(https?:\/\/[^\s?#]+)\?[^\s#]*/gi, "$1?[REDACTED]")
+    .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, "$1 [REDACTED]")
+    .replace(/\b(AWS4-HMAC-SHA256|Credential|Signature|X-Amz-Security-Token|X-Amz-Signature|X-Amz-Credential)=[^,\s&]+/gi, "$1=[REDACTED]")
+    .replace(/\b(accessKeyId|secretAccessKey|sessionToken|password|token|authorization)\s*[:=]\s*["']?[^"',\s}]+["']?/gi, "$1=[REDACTED]")
+  return redacted.slice(0, 256)
+}
+
+function safeErrorDetails(error) {
+  const httpStatus = Number.isInteger(error?.status)
+    ? error.status
+    : (Number.isInteger(error?.statusCode) ? error.statusCode : undefined)
+  const awsHttpStatus = Number.isInteger(error?.$metadata?.httpStatusCode)
+    ? error.$metadata.httpStatusCode
+    : undefined
+  const awsRequestId = typeof error?.$metadata?.requestId === "string"
+    && /^[A-Za-z0-9_-]{1,128}$/.test(error.$metadata.requestId)
+    ? error.$metadata.requestId
+    : undefined
+  const cause = error?.cause
+
+  return {
+    name: typeof error?.name === "string" ? error.name.slice(0, 64) : "Error",
+    message: sanitizeErrorMessage(error?.message),
+    code: safeErrorCode(error),
+    status: httpStatus,
+    awsHttpStatus,
+    awsRequestId,
+    causeName: typeof cause?.name === "string" ? cause.name.slice(0, 64) : undefined,
+    causeMessage: sanitizeErrorMessage(cause?.message)
+  }
 }
 
 function parseRange(value, size) {
@@ -60,7 +97,12 @@ async function pipeWebStream(stream, res) {
   }
 }
 
-function createMediaController(service = tigrisMediaService, logger = console) {
+function createMediaController(service, logger = console) {
+  if (!service
+    || typeof service !== "object"
+    || (typeof service.resolveAttachment !== "function" && typeof service.resolvePath !== "function")) {
+    throw new TypeError("A media service implementation is required")
+  }
   async function sendImage(req, res, resolveMedia) {
     try {
       const media = await resolveMedia()
@@ -88,7 +130,7 @@ function createMediaController(service = tigrisMediaService, logger = console) {
       if (!object.body) return res.end()
       if (typeof object.body.pipe === "function") {
         object.body.on("error", (error) => {
-          logger.error("Media object stream failed", { code: safeErrorCode(error) })
+          logger.error("Media object stream failed", safeErrorDetails(error))
           if (!res.headersSent) res.status(502).end()
           else res.destroy(error)
         })
@@ -98,7 +140,7 @@ function createMediaController(service = tigrisMediaService, logger = console) {
         try {
           return await pipeWebStream(object.body, res)
         } catch (error) {
-          logger.error("Media object stream failed", { code: safeErrorCode(error) })
+          logger.error("Media object stream failed", safeErrorDetails(error))
           if (!res.headersSent) return res.status(502).end()
           return res.destroy(error)
         }
@@ -117,12 +159,12 @@ function createMediaController(service = tigrisMediaService, logger = console) {
         })
       }
       if (error instanceof DatabaseUnavailableError) {
-        logger.error("Media database unavailable", { code: safeErrorCode(error) })
+        logger.error("Media database unavailable", safeErrorDetails(error))
         return res.status(503).json({
           error: { code: "service_unavailable", message: "Media service is temporarily unavailable" }
         })
       }
-      logger.error("Media request failed", { code: safeErrorCode(error) })
+      logger.error("Media request failed", safeErrorDetails(error))
       return res.status(502).json({
         error: { code: "media_unavailable", message: "Image delivery is temporarily unavailable" }
       })
@@ -139,4 +181,4 @@ function createMediaController(service = tigrisMediaService, logger = console) {
   }
 }
 
-module.exports = { createMediaController, parseRange, pipeWebStream }
+module.exports = { createMediaController, parseRange, pipeWebStream, safeErrorDetails }

@@ -18,7 +18,7 @@ const { createNeonSubmissionStore } = require("./services/submission-store")
 const { createArticleService } = require("./services/article.service")
 const { createCategoryService } = require("./services/category.service")
 const { createSitemapService } = require("./services/sitemap.service")
-const { createTigrisMediaService } = require("./services/tigris-media.service")
+const { createTigrisMediaService } = require("./services/tigris-media.core")
 
 function createHyperdriveDatabase(connectionStringSource, options = {}) {
   if (
@@ -101,6 +101,8 @@ function createWorkerApp({
   database,
   query: injectedQuery,
   manifest,
+  s3,
+  requestHandler,
   logger = console,
   fetchImpl = fetch
 } = {}) {
@@ -112,6 +114,12 @@ function createWorkerApp({
   if (!manifest || !Array.isArray(manifest.uploaded)) {
     throw new TypeError("The verified Tigris upload manifest is required")
   }
+  if (process.env.STARTUPFLASH_WORKER === "true" && (!s3
+    || typeof s3.S3Client !== "function"
+    || typeof s3.HeadObjectCommand !== "function"
+    || typeof s3.GetObjectCommand !== "function")) {
+    throw new TypeError("Worker ESM S3 client exports are required")
+  }
 
   const databaseOptions = { query }
   const articleRepository = createArticleRepository(databaseOptions)
@@ -120,7 +128,12 @@ function createWorkerApp({
   const articleService = createArticleService(articleRepository, { env })
   const categoryService = createCategoryService(categoryRepository)
   const sitemapService = createSitemapService(databaseOptions)
-  const mediaService = createTigrisMediaService(mediaRepository, { env, manifest })
+  const mediaService = createTigrisMediaService(mediaRepository, {
+    env,
+    manifest,
+    s3,
+    requestHandler
+  })
   const submissionStore = createNeonSubmissionStore(query)
   const allowedOrigins = String(env.CORS_ORIGIN || "")
     .split(",")

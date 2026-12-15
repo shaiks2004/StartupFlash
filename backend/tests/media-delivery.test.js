@@ -17,7 +17,7 @@ const {
   getLocalUploadManifestPath,
   validateRelativeMediaPath
 } = require("../services/tigris-media.service")
-const { parseRange } = require("../controllers/media.controller")
+const { parseRange, safeErrorDetails } = require("../controllers/media.controller")
 
 const logger = { error() {} }
 
@@ -267,4 +267,156 @@ test("media route rejects unknown attachment IDs without requesting storage", as
   assert.deepEqual(await response.json(), {
     error: { code: "media_not_found", message: "Image not found" }
   })
+})
+
+test("logs safe diagnostic error metadata without exposing credentials or signed URLs", async (t) => {
+  const logged = []
+  const failingService = {
+    async resolveAttachment() {
+      return { fileSize: 100 }
+    },
+    async openObject() {
+      const cause = new Error("Authorization: Bearer secret-token-123 at https://t3.storage.dev/bucket/key?X-Amz-Signature=deadbeef&X-Amz-Credential=AKIAEXAMPLE")
+      cause.name = "FetchError"
+      const error = new TypeError("Signature=supersecret Credential=AKIASECRET failed")
+      error.code = "S3_CLIENT_ERR"
+      error.status = 500
+      error.$metadata = { httpStatusCode: 403, requestId: "req-abc-123" }
+      error.cause = cause
+      throw error
+    }
+  }
+  const app = express()
+  app.use("/api/v1/media", createMediaRouter(failingService, {
+    error(message, details) {
+      logged.push({ message, details })
+    }
+  }))
+  const server = http.createServer(app)
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve))
+  t.after(() => server.close())
+
+  const response = await fetch(`http://127.0.0.1:${server.address().port}/api/v1/media/attachments/4344`)
+  assert.equal(response.status, 502)
+  assert.deepEqual(await response.json(), {
+    error: { code: "media_unavailable", message: "Image delivery is temporarily unavailable" }
+  })
+  assert.equal(logged.length, 1)
+  assert.equal(logged[0].message, "Media request failed")
+  const details = logged[0].details
+  assert.equal(details.name, "TypeError")
+  assert.equal(details.code, "S3_CLIENT_ERR")
+  assert.equal(details.status, 500)
+  assert.equal(details.awsHttpStatus, 403)
+  assert.equal(details.awsRequestId, "req-abc-123")
+  assert.equal(details.causeName, "FetchError")
+  assert.ok(!details.message.includes("supersecret"))
+  assert.ok(!details.message.includes("AKIASECRET"))
+  assert.ok(!details.causeMessage.includes("secret-token-123"))
+  assert.ok(!details.causeMessage.includes("deadbeef"))
+  assert.ok(!details.causeMessage.includes("AKIAEXAMPLE"))
+
+  const fallback = safeErrorDetails({})
+  assert.equal(fallback.name, "Error")
+  assert.equal(fallback.code, "UNKNOWN")
+})
+
+test("streams Web ReadableStream media bodies cleanly", async (t) => {
+  const bytes = new Uint8Array([1, 2, 3, 4])
+  const service = {
+    async resolveAttachment() {
+      return { fileSize: 4 }
+    },
+    async openObject() {
+      return {
+        status: 200,
+        eTag: '"web-stream"',
+        mimeType: "image/webp",
+        contentLength: 4,
+        body: new ReadableStream({
+          start(controller) {
+            controller.enqueue(bytes)
+            controller.close()
+          }
+        })
+      }
+    }
+  }
+  const { server, baseUrl } = await startTestServer(service)
+  t.after(() => server.close())
+
+  const response = await fetch(`${baseUrl}/attachments/4344`)
+  assert.equal(response.status, 200)
+  assert.equal(response.headers.get("content-type"), "image/webp")
+  assert.equal(response.headers.get("content-length"), "4")
+  assert.deepEqual(new Uint8Array(await response.arrayBuffer()), bytes)
+})
+
+test("accepts injected S3 client classes for Worker compatibility", async () => {
+  const calls = []
+  class FakeS3Client {
+    constructor(config) {
+      calls.push({ type: "client", region: config.region, endpoint: config.endpoint })
+    }
+    async send(command) {
+      calls.push({ type: command.kind, input: command.input })
+      if (command.kind === "head") {
+        return { ContentType: "image/webp", ETag: '"etag-1"', ContentLength: 5 }
+      }
+      return { ContentType: "image/webp", ETag: '"etag-1"', ContentLength: 5, Body: "stream" }
+    }
+  }
+  class FakeHeadCommand {
+    constructor(input) {
+      this.kind = "head"
+      this.input = input
+    }
+  }
+  class FakeGetCommand {
+    constructor(input) {
+      this.kind = "get"
+      this.input = input
+    }
+  }
+  const service = createTigrisMediaService({
+    async findByAttachmentId() {
+      return {
+        legacy_wp_attachment_id: "4344",
+        original_relative_path: "2026/12/19422.webp",
+        storage_key: "wordpress/uploads/2026/12/19422.webp",
+        mime_type: "image/webp",
+        file_size_bytes: "5"
+      }
+    }
+  }, {
+    env: {
+      TIGRIS_BUCKET_NAME: "startupflash-media",
+      TIGRIS_ACCESS_KEY_ID: "not-a-real-key",
+      TIGRIS_SECRET_ACCESS_KEY: "not-a-real-secret",
+      TIGRIS_ENDPOINT: "https://t3.storage.dev",
+      TIGRIS_REGION: "auto"
+    },
+    manifest: {
+      uploaded: [{
+        source_type: "attachment",
+        attachment_id: 4344,
+        relative_path: "2026/12/19422.webp",
+        key: "wordpress/uploads/2026/12/19422.webp",
+        status: "uploaded_verified"
+      }]
+    },
+    s3: {
+      S3Client: FakeS3Client,
+      HeadObjectCommand: FakeHeadCommand,
+      GetObjectCommand: FakeGetCommand
+    }
+  })
+
+  const media = await service.resolveAttachment("4344")
+  const opened = await service.openObject(media)
+  assert.equal(opened.status, 200)
+  assert.equal(opened.mimeType, "image/webp")
+  assert.equal(calls[0].type, "client")
+  assert.equal(calls[1].type, "head")
+  assert.equal(calls[2].type, "get")
 })

@@ -1,8 +1,7 @@
 const express = require("express")
 const { createMediaController } = require("../controllers/media.controller")
-const { tigrisMediaService } = require("../services/tigris-media.service")
 
-function createMediaRouter(service = tigrisMediaService, logger = console) {
+function createMediaRouter(service, logger = console) {
   const router = express.Router()
   const controller = createMediaController(service, logger)
 

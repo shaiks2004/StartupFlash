@@ -16,6 +16,7 @@ const { databasePool } = require("./config/database")
 const { createArticleRouter } = require("./routes/article.routes")
 const { createCategoryRouter } = require("./routes/category.routes")
 const { createMediaRouter } = require("./routes/media.routes")
+const { tigrisMediaService } = require("./services/tigris-media.service")
 const { createSitemapRouter } = require("./routes/sitemap.routes")
 
 const app = express()
@@ -38,7 +39,7 @@ app.use(cors({
 app.use(express.json())
 app.use("/api/v1/articles", createArticleRouter())
 app.use("/api/v1/categories", createCategoryRouter())
-app.use("/api/v1/media", createMediaRouter())
+app.use("/api/v1/media", createMediaRouter(tigrisMediaService))
 app.use("/api/v1/sitemap.xml", createSitemapRouter())
 
 app.get("/api/health", async (_req, res) => {
