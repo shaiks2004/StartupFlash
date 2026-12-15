@@ -20,6 +20,8 @@ const {
   createHyperdriveDatabase,
   createWorkerApp
 } = workerApp;
+const mediaCacheModule = await import("./services/media-cache.js");
+const { createWorkerFetchHandler } = mediaCacheModule.default ?? mediaCacheModule;
 
 if (
   typeof createHyperdriveDatabase !== "function" ||
@@ -47,6 +49,13 @@ const app = createWorkerApp({
 
 app.listen(3000);
 
-export default httpServerHandler({
+const nodeHandler = httpServerHandler({
   port: 3000
 });
+
+export default {
+  fetch: createWorkerFetchHandler({
+    nodeHandler,
+    env
+  })
+};

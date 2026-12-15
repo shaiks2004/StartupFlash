@@ -18,6 +18,11 @@ const {
   validateRelativeMediaPath
 } = require("../services/tigris-media.service")
 const { parseRange, safeErrorDetails } = require("../controllers/media.controller")
+const {
+  buildMediaCacheKey,
+  createWorkerFetchHandler,
+  invalidateMediaCacheEntry
+} = require("../services/media-cache")
 
 const logger = { error() {} }
 
@@ -416,7 +421,240 @@ test("accepts injected S3 client classes for Worker compatibility", async () => 
   const opened = await service.openObject(media)
   assert.equal(opened.status, 200)
   assert.equal(opened.mimeType, "image/webp")
+  assert.equal(calls.length, 2)
   assert.equal(calls[0].type, "client")
-  assert.equal(calls[1].type, "head")
-  assert.equal(calls[2].type, "get")
+  assert.equal(calls[1].type, "get")
+
+  const headOnly = await service.openObject(media, { headOnly: true })
+  assert.equal(headOnly.status, 200)
+  assert.equal(calls.length, 3)
+  assert.equal(calls[2].type, "head")
+})
+
+test("openObject validates GetObject MIME type, cancels invalid streams, and handles S3 304", async () => {
+  let cancelled = false
+  let s3Calls = 0
+  class MockS3Client {
+    async send(command) {
+      s3Calls += 1
+      if (command.input.Key.endsWith("bad.webp")) {
+        return {
+          ContentType: "text/html",
+          ContentLength: 10,
+          Body: {
+            async cancel() {
+              cancelled = true
+            }
+          }
+        }
+      }
+      if (command.input.IfNoneMatch === '"etag-304"') {
+        const error = new Error("Not Modified")
+        error.$metadata = { httpStatusCode: 304 }
+        throw error
+      }
+      return {
+        ContentType: "image/webp",
+        ContentLength: 5,
+        ETag: '"etag-304"',
+        Body: "stream"
+      }
+    }
+  }
+  class MockGetCommand {
+    constructor(input) {
+      this.input = input
+    }
+  }
+
+  const service = createTigrisMediaService({
+    async findByAttachmentId() {
+      return null
+    }
+  }, {
+    env: {
+      TIGRIS_BUCKET_NAME: "startupflash-media",
+      TIGRIS_ACCESS_KEY_ID: "not-a-real-key",
+      TIGRIS_SECRET_ACCESS_KEY: "not-a-real-secret",
+      TIGRIS_ENDPOINT: "https://t3.storage.dev",
+      TIGRIS_REGION: "auto"
+    },
+    manifest: { uploaded: [] },
+    s3: {
+      S3Client: MockS3Client,
+      GetObjectCommand: MockGetCommand
+    }
+  })
+
+  await assert.rejects(
+    service.openObject({
+      key: "wordpress/uploads/2026/12/bad.webp",
+      mimeType: "image/webp",
+      fileSize: 10
+    }),
+    (error) => error instanceof MediaRequestError && error.status === 404
+  )
+  assert.equal(cancelled, true)
+
+  const conditional = await service.openObject({
+    key: "wordpress/uploads/2026/12/19422.webp",
+    mimeType: "image/webp",
+    fileSize: 5
+  }, { ifNoneMatch: '"etag-304"' })
+  assert.equal(conditional.status, 304)
+  assert.equal(conditional.body, null)
+  assert.equal(s3Calls, 2)
+})
+
+function createMemoryCache() {
+  const store = new Map()
+  return {
+    store,
+    async match(request) {
+      const hit = store.get(request.url)
+      return hit
+        ? new Response(hit.buf, { status: hit.status, headers: hit.headers })
+        : undefined
+    },
+    async put(request, response) {
+      const buf = await response.arrayBuffer()
+      store.set(request.url, {
+        status: response.status,
+        headers: new Headers(response.headers),
+        buf
+      })
+    },
+    async delete(request) {
+      return store.delete(request.url)
+    }
+  }
+}
+
+test("media cache keys isolate routes, variants, and cache versions", () => {
+  const k1 = buildMediaCacheKey("https://api.startupflash.in/api/v1/media/attachments/4344")
+  const k2 = buildMediaCacheKey("https://api.startupflash.in/api/v1/media/attachments/4344?w=400")
+  const k3 = buildMediaCacheKey("https://api.startupflash.in/api/v1/media/by-path?path=a.jpg")
+  const k4 = buildMediaCacheKey("https://api.startupflash.in/api/v1/media/by-path?path=b.jpg")
+  const k5 = buildMediaCacheKey("https://api.startupflash.in/api/v1/media/attachments/4344?b=2&a=1")
+  const k6 = buildMediaCacheKey("https://api.startupflash.in/api/v1/media/attachments/4344?a=1&b=2")
+  const k7 = buildMediaCacheKey("https://api.startupflash.in/api/v1/media/attachments/4344", "v2")
+
+  assert.notEqual(k1, k2)
+  assert.notEqual(k3, k4)
+  assert.equal(k5, k6)
+  assert.notEqual(k1, k7)
+})
+
+test("Worker cache layer caches validated images, isolates errors, preserves CORS/Range/304, and supports invalidation", async () => {
+  const cache = createMemoryCache()
+  let upstreamCalls = 0
+  let currentBody = "img-v1"
+  let currentEtag = '"etag-v1"'
+  let nextStatus = 200
+
+  const fetchHandler = createWorkerFetchHandler({
+    env: { CORS_ORIGIN: "https://startupflash.in", MEDIA_CACHE_VERSION: "v1" },
+    getCache: () => cache,
+    nodeHandler: {
+      async fetch(request) {
+        upstreamCalls += 1
+        const origin = request.headers.get("origin")
+        if (origin && origin !== "https://startupflash.in") {
+          return new Response(JSON.stringify({ error: "Invalid request" }), { status: 403 })
+        }
+        if (nextStatus !== 200) {
+          const status = nextStatus
+          nextStatus = 200
+          return new Response(JSON.stringify({ error: { code: "media_unavailable" } }), {
+            status,
+            headers: { "content-type": "application/json" }
+          })
+        }
+        if (request.headers.has("range")) {
+          return new Response(currentBody.slice(0, 3), {
+            status: 206,
+            headers: {
+              "content-type": "image/webp",
+              "content-range": `bytes 0-2/${currentBody.length}`,
+              etag: currentEtag
+            }
+          })
+        }
+        return new Response(currentBody, {
+          status: 200,
+          headers: {
+            "content-type": "image/webp",
+            "cache-control": "public, max-age=86400, stale-while-revalidate=604800",
+            etag: currentEtag,
+            vary: "Origin",
+            ...(origin ? { "access-control-allow-origin": origin } : {})
+          }
+        })
+      }
+    }
+  })
+
+  // Failed response must never be cached.
+  nextStatus = 502
+  const failRes = await fetchHandler(new Request("https://api.startupflash.in/api/v1/media/attachments/3879"))
+  assert.equal(failRes.status, 502)
+  assert.equal(cache.store.size, 0)
+
+  // Concurrent cache misses recover cleanly and populate cache.
+  const [c1, c2] = await Promise.all([
+    fetchHandler(new Request("https://api.startupflash.in/api/v1/media/attachments/3879")),
+    fetchHandler(new Request("https://api.startupflash.in/api/v1/media/attachments/3879"))
+  ])
+  assert.equal(c1.status, 200)
+  assert.equal(c2.status, 200)
+  assert.equal(await c1.text(), "img-v1")
+  assert.equal(await c2.text(), "img-v1")
+
+  // Cache hit avoids upstream, works with CORS origin even if populated without Origin.
+  const callsBeforeHit = upstreamCalls
+  const hitRes = await fetchHandler(new Request("https://api.startupflash.in/api/v1/media/attachments/3879", {
+    headers: { Origin: "https://startupflash.in" }
+  }))
+  assert.equal(hitRes.status, 200)
+  assert.equal(hitRes.headers.get("cf-cache-status"), "HIT")
+  assert.equal(hitRes.headers.get("access-control-allow-origin"), "https://startupflash.in")
+  assert.equal(hitRes.headers.get("vary"), "Origin")
+  assert.equal(upstreamCalls, callsBeforeHit)
+
+  // Conditional 304 on cache HIT avoids upstream.
+  const res304 = await fetchHandler(new Request("https://api.startupflash.in/api/v1/media/attachments/3879", {
+    headers: { "If-None-Match": '"etag-v1"' }
+  }))
+  assert.equal(res304.status, 304)
+  assert.equal(res304.headers.get("cf-cache-status"), "HIT")
+  assert.equal(upstreamCalls, callsBeforeHit)
+
+  // Disallowed origin still rejected.
+  const badOrigin = await fetchHandler(new Request("https://api.startupflash.in/api/v1/media/attachments/3879", {
+    headers: { Origin: "https://evil.example" }
+  }))
+  assert.equal(badOrigin.status, 403)
+
+  // Range request bypasses cache without overwriting full object.
+  const rangeRes = await fetchHandler(new Request("https://api.startupflash.in/api/v1/media/attachments/3879", {
+    headers: { Range: "bytes=0-2" }
+  }))
+  assert.equal(rangeRes.status, 206)
+  assert.equal(rangeRes.headers.get("cf-cache-status"), "BYPASS")
+  assert.equal(await rangeRes.text(), "img")
+
+  // Image replacement + invalidation serves updated asset.
+  currentBody = "img-v2-updated"
+  currentEtag = '"etag-v2"'
+  const purged = await invalidateMediaCacheEntry(
+    cache,
+    "https://api.startupflash.in/api/v1/media/attachments/3879",
+    "v1"
+  )
+  assert.equal(purged, true)
+  const replaced = await fetchHandler(new Request("https://api.startupflash.in/api/v1/media/attachments/3879"))
+  assert.equal(replaced.status, 200)
+  assert.equal(replaced.headers.get("cf-cache-status"), "MISS")
+  assert.equal(replaced.headers.get("etag"), '"etag-v2"')
+  assert.equal(await replaced.text(), "img-v2-updated")
 })

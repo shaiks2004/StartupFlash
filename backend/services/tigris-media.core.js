@@ -150,6 +150,25 @@ async function findLooseInlineMedia(relativePath, readManifest) {
   return item || null
 }
 
+function matchesIfNoneMatch(ifNoneMatch, eTag) {
+  if (!ifNoneMatch || !eTag) return false
+  return String(ifNoneMatch).split(",").some((item) => {
+    const candidate = item.trim()
+    return candidate === eTag || candidate === "*"
+  })
+}
+
+async function closeStreamQuietly(body) {
+  if (!body) return
+  if (typeof body.cancel === "function") {
+    await body.cancel().catch(() => {})
+    return
+  }
+  if (typeof body.destroy === "function") {
+    body.destroy()
+  }
+}
+
 function createTigrisMediaService(repository = mediaRepository, options = {}) {
   const s3Options = options.s3 || {}
   const S3ClientClass = options.S3Client || s3Options.S3Client
@@ -236,24 +255,32 @@ function createTigrisMediaService(repository = mediaRepository, options = {}) {
   }
 
   async function openObject(media, openOptions = {}) {
-    if (typeof HeadObjectCommandClass !== "function" || typeof GetObjectCommandClass !== "function") {
-      throw new TypeError("HeadObjectCommand and GetObjectCommand implementations are required")
-    }
-    const { bucket, client } = getConnection()
-    const head = await client.send(new HeadObjectCommandClass({
-      Bucket: bucket,
-      Key: media.key
-    }))
-    const mimeType = head.ContentType || media.mimeType
-    if (!IMAGE_CONTENT_TYPE.test(String(mimeType || ""))) {
-      throw new MediaRequestError(404, "media_not_found", "Image not found")
-    }
-    const eTag = head.ETag
-    if (openOptions.ifNoneMatch && eTag && openOptions.ifNoneMatch.split(",").some((item) =>
-      item.trim() === eTag || item.trim() === "*"
-    )) {
+    if (openOptions.headOnly) {
+      if (typeof HeadObjectCommandClass !== "function") {
+        throw new TypeError("HeadObjectCommand implementation is required")
+      }
+      const { bucket, client } = getConnection()
+      const head = await client.send(new HeadObjectCommandClass({
+        Bucket: bucket,
+        Key: media.key
+      }))
+      const mimeType = head.ContentType || media.mimeType
+      if (!IMAGE_CONTENT_TYPE.test(String(mimeType || ""))) {
+        throw new MediaRequestError(404, "media_not_found", "Image not found")
+      }
+      const eTag = head.ETag
+      if (matchesIfNoneMatch(openOptions.ifNoneMatch, eTag)) {
+        return {
+          status: 304,
+          eTag,
+          mimeType,
+          contentLength: Number(head.ContentLength),
+          body: null,
+          isDerivative: media.isDerivative
+        }
+      }
       return {
-        status: 304,
+        status: 200,
         eTag,
         mimeType,
         contentLength: Number(head.ContentLength),
@@ -262,14 +289,61 @@ function createTigrisMediaService(repository = mediaRepository, options = {}) {
       }
     }
 
+    if (typeof GetObjectCommandClass !== "function") {
+      throw new TypeError("GetObjectCommand implementation is required")
+    }
+    const { bucket, client } = getConnection()
     const getInput = { Bucket: bucket, Key: media.key }
     if (openOptions.range) getInput.Range = openOptions.range
-    const result = await client.send(new GetObjectCommandClass(getInput))
+    if (openOptions.ifNoneMatch) getInput.IfNoneMatch = openOptions.ifNoneMatch
+
+    let result
+    try {
+      result = await client.send(new GetObjectCommandClass(getInput))
+    } catch (error) {
+      if (openOptions.ifNoneMatch && error?.$metadata?.httpStatusCode === 304) {
+        if (!IMAGE_CONTENT_TYPE.test(String(media.mimeType || ""))) {
+          throw new MediaRequestError(404, "media_not_found", "Image not found")
+        }
+        const trimmed = String(openOptions.ifNoneMatch).trim()
+        const responseETag = trimmed && trimmed !== "*" && !trimmed.includes(",") ? trimmed : undefined
+        return {
+          status: 304,
+          eTag: responseETag,
+          mimeType: media.mimeType,
+          contentLength: Number(media.fileSize),
+          body: null,
+          isDerivative: media.isDerivative
+        }
+      }
+      throw error
+    }
+
+    const mimeType = result.ContentType || media.mimeType
+    if (!IMAGE_CONTENT_TYPE.test(String(mimeType || ""))) {
+      await closeStreamQuietly(result.Body)
+      throw new MediaRequestError(404, "media_not_found", "Image not found")
+    }
+    const eTag = result.ETag
+    if (matchesIfNoneMatch(openOptions.ifNoneMatch, eTag)) {
+      await closeStreamQuietly(result.Body)
+      return {
+        status: 304,
+        eTag,
+        mimeType,
+        contentLength: Number(result.ContentLength ?? media.fileSize),
+        body: null,
+        isDerivative: media.isDerivative
+      }
+    }
+
     return {
       status: result.ContentRange ? 206 : 200,
-      eTag: result.ETag || eTag,
-      mimeType: result.ContentType || mimeType,
-      contentLength: Number(result.ContentLength ?? head.ContentLength),
+      eTag,
+      mimeType,
+      contentLength: openOptions.range
+        ? Number(result.ContentLength)
+        : Number(result.ContentLength ?? media.fileSize),
       contentRange: result.ContentRange,
       body: result.Body,
       isDerivative: media.isDerivative

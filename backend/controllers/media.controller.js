@@ -109,7 +109,8 @@ function createMediaController(service, logger = console) {
       const range = parseRange(req.get("range"), Number(media.fileSize))
       const object = await service.openObject(media, {
         ifNoneMatch: req.get("if-none-match"),
-        range
+        range,
+        headOnly: req.method === "HEAD"
       })
 
       res.set({

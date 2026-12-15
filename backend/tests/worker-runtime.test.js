@@ -166,8 +166,11 @@ test("Express API runs in the local Cloudflare Workers runtime", {
     runtime: "browser"
   })
 
+  await fetch(`${baseUrl}/__test/reset-metrics`, { method: "POST" })
+
   const mediaSuccess = await fetch(`${baseUrl}/api/v1/media/attachments/4344`)
   assert.equal(mediaSuccess.status, 200)
+  assert.equal(mediaSuccess.headers.get("cf-cache-status"), "MISS")
   assert.equal(mediaSuccess.headers.get("content-type"), "image/webp")
   const contentLength = mediaSuccess.headers.get("content-length")
   if (contentLength !== null) {
@@ -182,10 +185,75 @@ test("Express API runs in the local Cloudflare Workers runtime", {
     new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x04, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50])
   )
 
+  const missMetrics = await (await fetch(`${baseUrl}/__test/metrics`)).json()
+  assert.deepEqual(missMetrics, { dbMediaQueries: 1, s3Head: 0, s3Get: 1 })
+
+  // Cache HIT with allowed CORS origin shares cache entry without hitting DB or Tigris.
+  const mediaHit = await fetch(`${baseUrl}/api/v1/media/attachments/4344`, {
+    headers: { Origin: "https://startupflash.in" }
+  })
+  assert.equal(mediaHit.status, 200)
+  assert.equal(mediaHit.headers.get("cf-cache-status"), "HIT")
+  assert.equal(mediaHit.headers.get("access-control-allow-origin"), "https://startupflash.in")
+  assert.equal(mediaHit.headers.get("vary"), "Origin")
+  assert.deepEqual(
+    new Uint8Array(await mediaHit.arrayBuffer()),
+    new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x04, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50])
+  )
+  assert.deepEqual(
+    await (await fetch(`${baseUrl}/__test/metrics`)).json(),
+    { dbMediaQueries: 1, s3Head: 0, s3Get: 1 }
+  )
+
+  // Disallowed origin must still be rejected even when cached.
+  const mediaBlockedOrigin = await fetch(`${baseUrl}/api/v1/media/attachments/4344`, {
+    headers: { Origin: "https://not-startupflash.example" }
+  })
+  assert.equal(mediaBlockedOrigin.status, 403)
+
+  // Conditional request on cache HIT returns 304 without DB or Tigris calls.
   const mediaNotModified = await fetch(`${baseUrl}/api/v1/media/attachments/4344`, {
     headers: { "If-None-Match": '"mock-webp-etag"' }
   })
   assert.equal(mediaNotModified.status, 304)
+  assert.equal(mediaNotModified.headers.get("cf-cache-status"), "HIT")
+  assert.deepEqual(
+    await (await fetch(`${baseUrl}/__test/metrics`)).json(),
+    { dbMediaQueries: 1, s3Head: 0, s3Get: 1 }
+  )
+
+  // Range request bypasses full-object cache and returns 206 partial content.
+  const mediaRange = await fetch(`${baseUrl}/api/v1/media/attachments/4344`, {
+    headers: { Range: "bytes=0-3" }
+  })
+  assert.equal(mediaRange.status, 206)
+  assert.equal(mediaRange.headers.get("cf-cache-status"), "BYPASS")
+  assert.equal(mediaRange.headers.get("content-range"), "bytes 0-3/12")
+  assert.deepEqual(
+    new Uint8Array(await mediaRange.arrayBuffer()),
+    new Uint8Array([0x52, 0x49, 0x46, 0x46])
+  )
+
+  // Image replacement + cache invalidation serves updated bytes and new ETag.
+  const replaceResult = await (await fetch(`${baseUrl}/__test/replace-4344`, { method: "POST" })).json()
+  assert.equal(replaceResult.deleted, true)
+  const mediaReplaced = await fetch(`${baseUrl}/api/v1/media/attachments/4344`)
+  assert.equal(mediaReplaced.status, 200)
+  assert.equal(mediaReplaced.headers.get("cf-cache-status"), "MISS")
+  assert.equal(mediaReplaced.headers.get("etag"), '"mock-webp-etag-v2"')
+  assert.equal((await mediaReplaced.arrayBuffer()).byteLength, 14)
+
+  // Failed Tigris response (403 -> 502) must not be cached; retry succeeds and caches.
+  await fetch(`${baseUrl}/__test/fail-next-3879`, { method: "POST" })
+  const mediaFailed = await fetch(`${baseUrl}/api/v1/media/attachments/3879`)
+  assert.equal(mediaFailed.status, 502)
+  const mediaRecovered = await fetch(`${baseUrl}/api/v1/media/attachments/3879`)
+  assert.equal(mediaRecovered.status, 200)
+  assert.equal(mediaRecovered.headers.get("cf-cache-status"), "MISS")
+  assert.equal((await mediaRecovered.arrayBuffer()).byteLength, 8)
+  const media3879Hit = await fetch(`${baseUrl}/api/v1/media/attachments/3879`)
+  assert.equal(media3879Hit.status, 200)
+  assert.equal(media3879Hit.headers.get("cf-cache-status"), "HIT")
 
   const mediaInvalidId = await fetch(`${baseUrl}/api/v1/media/attachments/0`)
   assert.equal(mediaInvalidId.status, 400)
