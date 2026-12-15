@@ -1,5 +1,5 @@
 const { DatabaseUnavailableError } = require("../repositories/database.repository")
-const { MediaRequestError } = require("../services/tigris-media.core")
+const { MediaRequestError, parseVariantOptions } = require("../services/tigris-media.core")
 
 function safeErrorCode(error) {
   return typeof error?.code === "string" && /^[A-Z0-9_-]{1,32}$/.test(error.code)
@@ -105,7 +105,12 @@ function createMediaController(service, logger = console) {
   }
   async function sendImage(req, res, resolveMedia) {
     try {
-      const media = await resolveMedia()
+      const variant = parseVariantOptions({
+        w: req.query?.w,
+        fmt: req.query?.fmt,
+        v: req.query?.v
+      })
+      const media = await resolveMedia(variant)
       const range = parseRange(req.get("range"), Number(media.fileSize))
       const object = await service.openObject(media, {
         ifNoneMatch: req.get("if-none-match"),
@@ -113,8 +118,14 @@ function createMediaController(service, logger = console) {
         headOnly: req.method === "HEAD"
       })
 
+      const cacheControl = media.versionMatched
+        ? "public, max-age=31536000, immutable"
+        : media.fallbackFromVariant
+          ? "public, max-age=300, stale-while-revalidate=3600"
+          : "public, max-age=86400, stale-while-revalidate=604800"
+
       res.set({
-        "Cache-Control": "public, max-age=86400, stale-while-revalidate=604800",
+        "Cache-Control": cacheControl,
         "Content-Security-Policy": "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox",
         "X-Content-Type-Options": "nosniff"
       })
@@ -174,10 +185,10 @@ function createMediaController(service, logger = console) {
 
   return {
     byAttachmentId(req, res) {
-      return sendImage(req, res, () => service.resolveAttachment(req.params.attachmentId))
+      return sendImage(req, res, (variant) => service.resolveAttachment(req.params.attachmentId, variant))
     },
     byRelativePath(req, res) {
-      return sendImage(req, res, () => service.resolvePath(req.query.path))
+      return sendImage(req, res, (variant) => service.resolvePath(req.query.path, variant))
     }
   }
 }

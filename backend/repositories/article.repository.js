@@ -28,7 +28,13 @@ const CATEGORY_FILTER = `
     )
   `
 
-const ARTICLE_COLUMNS = `
+function buildArticleColumns(includeVariants = true) {
+  const variantsField = includeVariants
+    ? `,
+      'variants', COALESCE(featured_variants.variants, '[]'::jsonb)`
+    : ""
+
+  return `
   a.id,
   a.legacy_wp_id,
   a.title,
@@ -66,10 +72,13 @@ const ARTICLE_COLUMNS = `
           AND featured.legacy_wp_attachment_id IS NOT NULL
         THEN '/api/v1/media/attachments/' || featured.legacy_wp_attachment_id::text
         ELSE NULL
-      END
+      END${variantsField}
     )
   END AS featured_image
 `
+}
+
+const ARTICLE_COLUMNS = buildArticleColumns(true)
 
 const CATEGORY_AGGREGATION = `
 LEFT JOIN LATERAL (
@@ -88,13 +97,35 @@ LEFT JOIN LATERAL (
 ) AS category_data ON TRUE
 `
 
-const ARTICLE_JOINS = `
-LEFT JOIN authors AS author ON author.id = a.author_id
-LEFT JOIN media AS featured ON featured.id = a.featured_media_id
-${CATEGORY_AGGREGATION}
+const FEATURED_VARIANTS_JOIN = `
+LEFT JOIN LATERAL (
+  SELECT jsonb_agg(
+    jsonb_build_object(
+      'width', mv.width,
+      'height', mv.height,
+      'format', mv.format,
+      'fileSizeBytes', mv.file_size_bytes,
+      'version', mv.variant_version
+    )
+    ORDER BY mv.width ASC, mv.format ASC
+  ) AS variants
+  FROM media_variants AS mv
+  WHERE mv.media_id = featured.id
+    AND mv.status = 'ready'
+) AS featured_variants ON TRUE
 `
 
-const LIST_ARTICLES_SQL = `
+function buildArticleJoins(includeVariants = true) {
+  return `
+LEFT JOIN authors AS author ON author.id = a.author_id
+LEFT JOIN media AS featured ON featured.id = a.featured_media_id
+${includeVariants ? FEATURED_VARIANTS_JOIN : ""}
+${CATEGORY_AGGREGATION}
+`
+}
+
+function buildListArticlesSql(includeVariants = true) {
+  return `
 WITH filtered_articles AS MATERIALIZED (
   SELECT a.id, a.published_at
   FROM articles AS a
@@ -117,17 +148,19 @@ page_articles AS MATERIALIZED (
 )
 SELECT
   article_count.total,
-  ${ARTICLE_COLUMNS}
+  ${buildArticleColumns(includeVariants)}
 FROM article_count
 LEFT JOIN page_articles ON TRUE
 LEFT JOIN articles AS a ON a.id = page_articles.id
-${ARTICLE_JOINS}
+${buildArticleJoins(includeVariants)}
 ORDER BY page_articles.published_at DESC NULLS LAST, page_articles.id ASC
 `
+}
 
-const ARTICLE_BY_SLUG_SQL = `
+function buildArticleBySlugSql(includeVariants = true) {
+  return `
 SELECT
-  ${ARTICLE_COLUMNS},
+  ${buildArticleColumns(includeVariants)},
   a.content_html,
   seo.seo_title,
   seo.meta_description,
@@ -137,19 +170,40 @@ SELECT
   seo.og_image_url,
   seo.robots_directives
 FROM articles AS a
-${ARTICLE_JOINS}
+${buildArticleJoins(includeVariants)}
 LEFT JOIN seo_metadata AS seo ON seo.article_id = a.id
 WHERE ${ARTICLE_FILTER}
   AND a.slug = $1
 LIMIT 1
 `
+}
+
+const LIST_ARTICLES_SQL = buildListArticlesSql(true)
+const LIST_ARTICLES_LEGACY_SQL = buildListArticlesSql(false)
+const ARTICLE_BY_SLUG_SQL = buildArticleBySlugSql(true)
+const ARTICLE_BY_SLUG_LEGACY_SQL = buildArticleBySlugSql(false)
 
 function createArticleRepository(options = {}) {
   const query = createDatabaseQuery(options)
 
+  async function queryWithVariantFallback(primarySql, fallbackSql, values) {
+    try {
+      return await query(primarySql, values)
+    } catch (error) {
+      if (error?.code === "42P01") {
+        return query(fallbackSql, values)
+      }
+      throw error
+    }
+  }
+
   return {
     async listPublishedArticles({ category, limit, offset, search = null }) {
-      const result = await query(LIST_ARTICLES_SQL, [category, limit, offset, search])
+      const result = await queryWithVariantFallback(
+        LIST_ARTICLES_SQL,
+        LIST_ARTICLES_LEGACY_SQL,
+        [category, limit, offset, search]
+      )
       const total = Number(result.rows[0]?.total ?? 0)
       return {
         total,
@@ -158,7 +212,11 @@ function createArticleRepository(options = {}) {
     },
 
     async findPublishedArticleBySlug(slug) {
-      const result = await query(ARTICLE_BY_SLUG_SQL, [slug])
+      const result = await queryWithVariantFallback(
+        ARTICLE_BY_SLUG_SQL,
+        ARTICLE_BY_SLUG_LEGACY_SQL,
+        [slug]
+      )
       return result.rows[0] || null
     }
   }

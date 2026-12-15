@@ -180,6 +180,30 @@ function configuredPublicMediaHosts(env = process.env) {
   }).filter(Boolean)
 }
 
+function mapImageVariants(variants) {
+  if (!Array.isArray(variants)) return []
+  return variants
+    .filter((variant) =>
+      variant
+      && Number.isInteger(Number(variant.width))
+      && Number(variant.width) > 0
+      && Number.isInteger(Number(variant.height))
+      && Number(variant.height) > 0
+      && ["webp", "avif", "jpeg", "png"].includes(String(variant.format || "").toLowerCase())
+    )
+    .map((variant) => ({
+      width: Number(variant.width),
+      height: Number(variant.height),
+      format: String(variant.format).toLowerCase(),
+      fileSizeBytes: variant.fileSizeBytes === null || variant.fileSizeBytes === undefined
+        ? null
+        : Number(variant.fileSizeBytes),
+      version: typeof variant.version === "string" && /^[a-z0-9_-]{1,32}$/i.test(variant.version)
+        ? variant.version
+        : null
+    }))
+}
+
 function mapFeaturedImage(image, env = process.env) {
   if (!image) return null
   return {
@@ -195,7 +219,8 @@ function mapFeaturedImage(image, env = process.env) {
     mediaUrl: typeof image.mediaUrl === "string"
       && /^\/api\/v1\/media\/attachments\/[1-9]\d{0,18}$/.test(image.mediaUrl)
       ? image.mediaUrl
-      : null
+      : null,
+    variants: mapImageVariants(image.variants)
   }
 }
 

@@ -255,6 +255,31 @@ test("Express API runs in the local Cloudflare Workers runtime", {
   assert.equal(media3879Hit.status, 200)
   assert.equal(media3879Hit.headers.get("cf-cache-status"), "HIT")
 
+  // Variant delivery serves derived WebP separately from original 3879 and caches per-variant.
+  const variantMiss = await fetch(`${baseUrl}/api/v1/media/attachments/3879?w=320&fmt=webp&v=v1`)
+  assert.equal(variantMiss.status, 200)
+  assert.equal(variantMiss.headers.get("cf-cache-status"), "MISS")
+  assert.equal(variantMiss.headers.get("content-type"), "image/webp")
+  assert.equal(variantMiss.headers.get("etag"), '"mock-3879-320w-webp"')
+  assert.equal(variantMiss.headers.get("cache-control"), "public, max-age=31536000, immutable")
+  assert.equal((await variantMiss.arrayBuffer()).byteLength, 12)
+
+  const variantHit = await fetch(`${baseUrl}/api/v1/media/attachments/3879?w=320&fmt=webp&v=v1`)
+  assert.equal(variantHit.status, 200)
+  assert.equal(variantHit.headers.get("cf-cache-status"), "HIT")
+  assert.equal((await variantHit.arrayBuffer()).byteLength, 12)
+
+  // Missing variant falls back gracefully to verified original image.
+  const variantFallback = await fetch(`${baseUrl}/api/v1/media/attachments/3879?w=768&fmt=avif&v=v1`)
+  assert.equal(variantFallback.status, 200)
+  assert.equal(variantFallback.headers.get("content-type"), "image/png")
+  assert.equal((await variantFallback.arrayBuffer()).byteLength, 8)
+
+  // Unsupported variant width rejects with 400 and is never cached.
+  const invalidVariant = await fetch(`${baseUrl}/api/v1/media/attachments/3879?w=999`)
+  assert.equal(invalidVariant.status, 400)
+  assert.equal(invalidVariant.headers.get("cf-cache-status"), null)
+
   const mediaInvalidId = await fetch(`${baseUrl}/api/v1/media/attachments/0`)
   assert.equal(mediaInvalidId.status, 400)
   assert.deepEqual(await mediaInvalidId.json(), {

@@ -14,7 +14,7 @@ import {
 import {
   getAuthorName,
   getCategorySlugs,
-  getFeaturedImage,
+  getFeaturedImageMeta,
   getReadTime,
   getTrustedImageUrl,
   stripHtml
@@ -24,6 +24,7 @@ import ProgressBar from "../components/ProgressBar"
 import LoadingSkeleton from "../components/LoadingSkeleton"
 import ArticleCard from "../components/ArticleCard"
 import AdBanner from "../components/AdBanner"
+import ResponsiveImage from "../components/ResponsiveImage"
 import "../styles/pages/article.css"
 import "../styles/components/card-utilities.css"
 import "../styles/components/ad-banner-slot.css"
@@ -78,8 +79,13 @@ function ArticlePage() {
     })
     parsed.querySelectorAll("img").forEach((image) => {
       const source = getTrustedImageUrl(image.getAttribute("src"))
-      if (source) image.setAttribute("src", source)
-      else image.removeAttribute("src")
+      if (source) {
+        image.setAttribute("src", source)
+        image.setAttribute("loading", "lazy")
+        image.setAttribute("decoding", "async")
+      } else {
+        image.removeAttribute("src")
+      }
       image.removeAttribute("srcset")
     })
     parsed.querySelectorAll("source").forEach((source) => {
@@ -122,11 +128,13 @@ function ArticlePage() {
   const encodedShareUrl = encodeURIComponent(canonical)
   const encodedShareTitle = encodeURIComponent(articleTitle)
   const whatsappMessage = encodeURIComponent(`${articleTitle}\n${canonical}`)
+  const heroMeta = getFeaturedImageMeta(post)
   const heroImage = heroFailed
     ? ""
-    : getFeaturedImage(post)
+    : heroMeta.src
       || getTrustedImageUrl(post.seo?.openGraph?.imageUrl)
       || getTrustedImageUrl(sanitized.hero?.src)
+  const heroVariants = heroImage === heroMeta.src ? heroMeta.variants : []
   const robotsDirectives = post.seo?.robotsDirectives || []
   const related = relatedPosts.filter((item) => item.id !== post.id).slice(0, 3)
   const showRelated = related.length >= 3
@@ -207,10 +215,15 @@ function ArticlePage() {
           <span>{readTime}</span>
         </div>
         {heroImage && (
-          <img
+          <ResponsiveImage
             src={heroImage}
-            alt={sanitized.hero?.alt || post.title || "Article hero image"}
-            loading="lazy"
+            alt={sanitized.hero?.alt || heroMeta.alt || post.title || "Article hero image"}
+            variants={heroVariants}
+            sizes="(max-width: 1320px) calc(100vw - 36px), 1320px"
+            width={heroMeta.width || 1600}
+            height={heroMeta.height || 900}
+            loading="eager"
+            fetchPriority="high"
             decoding="async"
             onError={() => setHeroFailed(true)}
           />

@@ -4,7 +4,12 @@ const { mediaRepository } = require("../repositories/media.repository")
 
 const ATTACHMENT_KEY_PREFIX = "wordpress/uploads/"
 const INLINE_KEY_PREFIX = "wordpress/inline/"
+const DERIVED_ATTACHMENT_KEY_PREFIX = "derived/attachments/"
+const DERIVED_INLINE_KEY_PREFIX = "derived/inline/"
 const IMAGE_CONTENT_TYPE = /^image\/(?:avif|bmp|gif|jpeg|png|svg\+xml|tiff|webp|x-icon|vnd\.microsoft\.icon)$/i
+const APPROVED_VARIANT_WIDTHS = new Set([240, 320, 768, 1440])
+const APPROVED_VARIANT_FORMATS = new Set(["webp", "avif"])
+const VARIANT_VERSION_PATTERN = /^[a-z0-9_-]{1,32}$/i
 
 class MediaRequestError extends Error {
   constructor(status, code, message) {
@@ -33,6 +38,35 @@ function validateObjectKey(key, expectedPrefix) {
     && key.startsWith(expectedPrefix)
     && !key.includes("\\")
     && !key.split("/").some((part) => part === "." || part === "..")
+}
+
+function parseVariantOptions({ w, fmt, v } = {}) {
+  const hasWidth = w !== undefined && w !== ""
+  const hasFormat = fmt !== undefined && fmt !== ""
+  const hasVersion = v !== undefined && v !== ""
+
+  if (hasVersion && !VARIANT_VERSION_PATTERN.test(String(v))) {
+    throw new MediaRequestError(400, "invalid_media_variant", "A valid media variant version is required")
+  }
+  if (!hasWidth && !hasFormat) {
+    return null
+  }
+  if (!hasWidth || !/^\d{1,4}$/.test(String(w))) {
+    throw new MediaRequestError(400, "invalid_media_variant", "A valid responsive image width is required")
+  }
+  const width = Number(w)
+  if (!APPROVED_VARIANT_WIDTHS.has(width)) {
+    throw new MediaRequestError(400, "invalid_media_variant", "Requested image width is not supported")
+  }
+  const format = hasFormat ? String(fmt).toLowerCase() : "webp"
+  if (!APPROVED_VARIANT_FORMATS.has(format)) {
+    throw new MediaRequestError(400, "invalid_media_variant", "Requested image format is not supported")
+  }
+  return {
+    width,
+    format,
+    version: hasVersion ? String(v) : null
+  }
 }
 
 function createTigrisMediaClient(env = process.env, options = {}) {
@@ -207,7 +241,31 @@ function createTigrisMediaService(repository = mediaRepository, options = {}) {
       manifestPath: options.manifestPath
     })
 
-  async function resolveAttachment(attachmentId) {
+  function variantsEnabled() {
+    const flag = options.env?.MEDIA_VARIANTS_ENABLED ?? process.env.MEDIA_VARIANTS_ENABLED
+    return flag !== "false"
+  }
+
+  function buildVariantMediaResult(variant, expectedPrefix) {
+    if (!variant
+      || !validateObjectKey(variant.variant_storage_key, expectedPrefix)
+      || !IMAGE_CONTENT_TYPE.test(String(variant.variant_mime_type || ""))) {
+      return null
+    }
+    return {
+      key: variant.variant_storage_key,
+      mimeType: variant.variant_mime_type,
+      fileSize: variant.variant_file_size_bytes,
+      originalRelativePath: variant.original_relative_path,
+      isDerivative: true,
+      isVariant: true,
+      variantWidth: Number(variant.width),
+      variantFormat: variant.format,
+      variantVersion: variant.variant_version || null
+    }
+  }
+
+  async function resolveAttachment(attachmentId, variantOptions = null) {
     if (!/^[1-9]\d{0,18}$/.test(String(attachmentId))) {
       throw new MediaRequestError(400, "invalid_media_id", "A valid attachment ID is required")
     }
@@ -218,37 +276,96 @@ function createTigrisMediaService(repository = mediaRepository, options = {}) {
     if (!await findVerifiedAttachment(record, readManifest)) {
       throw new MediaRequestError(404, "media_not_found", "Image not found")
     }
+
+    if (variantOptions && variantsEnabled() && typeof repository.findVariantByAttachmentId === "function") {
+      const variant = await repository.findVariantByAttachmentId(
+        String(attachmentId),
+        variantOptions.width,
+        variantOptions.format
+      )
+      const resolvedVariant = buildVariantMediaResult(
+        variant,
+        `${DERIVED_ATTACHMENT_KEY_PREFIX}${record.legacy_wp_attachment_id}/`
+      )
+      if (resolvedVariant) {
+        return {
+          ...resolvedVariant,
+          versionMatched: Boolean(
+            variantOptions.version && resolvedVariant.variantVersion === variantOptions.version
+          )
+        }
+      }
+    }
+
     return {
       key: record.storage_key,
       mimeType: record.mime_type,
       fileSize: record.file_size_bytes,
       originalRelativePath: record.original_relative_path,
-      isDerivative: false
+      isDerivative: false,
+      fallbackFromVariant: Boolean(variantOptions)
     }
   }
 
-  async function resolvePath(rawPath) {
+  async function resolvePath(rawPath, variantOptions = null) {
     const relativePath = validateRelativeMediaPath(rawPath)
     const record = await repository.findByRelativePath(relativePath)
     if (record
       && validateObjectKey(record.storage_key, ATTACHMENT_KEY_PREFIX)
       && await findVerifiedAttachment(record, readManifest)) {
+      if (variantOptions && variantsEnabled() && typeof repository.findVariantByRelativePath === "function") {
+        const variant = await repository.findVariantByRelativePath(
+          record.original_relative_path,
+          variantOptions.width,
+          variantOptions.format
+        )
+        const resolvedVariant = buildVariantMediaResult(
+          variant,
+          `${DERIVED_ATTACHMENT_KEY_PREFIX}${record.legacy_wp_attachment_id}/`
+        )
+        if (resolvedVariant) {
+          return {
+            ...resolvedVariant,
+            versionMatched: Boolean(
+              variantOptions.version && resolvedVariant.variantVersion === variantOptions.version
+            )
+          }
+        }
+      }
       return {
         key: record.storage_key,
         mimeType: record.mime_type,
         fileSize: record.file_size_bytes,
         originalRelativePath: record.original_relative_path,
-        isDerivative: Boolean(record.is_derivative)
+        isDerivative: Boolean(record.is_derivative),
+        fallbackFromVariant: Boolean(variantOptions)
       }
     }
     const loose = await findLooseInlineMedia(relativePath, readManifest)
     if (loose) {
+      if (variantOptions && variantsEnabled() && typeof repository.findVariantByRelativePath === "function") {
+        const variant = await repository.findVariantByRelativePath(
+          loose.relative_path,
+          variantOptions.width,
+          variantOptions.format
+        )
+        const resolvedVariant = buildVariantMediaResult(variant, DERIVED_INLINE_KEY_PREFIX)
+        if (resolvedVariant) {
+          return {
+            ...resolvedVariant,
+            versionMatched: Boolean(
+              variantOptions.version && resolvedVariant.variantVersion === variantOptions.version
+            )
+          }
+        }
+      }
       return {
         key: loose.key,
         mimeType: loose.content_type,
         fileSize: loose.byte_length,
         originalRelativePath: loose.relative_path,
-        isDerivative: false
+        isDerivative: false,
+        fallbackFromVariant: Boolean(variantOptions)
       }
     }
     throw new MediaRequestError(404, "media_not_found", "Image not found")
@@ -358,12 +475,17 @@ function createTigrisMediaService(repository = mediaRepository, options = {}) {
 }
 
 module.exports = {
+  APPROVED_VARIANT_FORMATS,
+  APPROVED_VARIANT_WIDTHS,
+  DERIVED_ATTACHMENT_KEY_PREFIX,
+  DERIVED_INLINE_KEY_PREFIX,
   IMAGE_CONTENT_TYPE,
   MediaRequestError,
   createLocalManifestReader,
   createTigrisMediaClient,
   createTigrisMediaService,
   getLocalUploadManifestPath,
+  parseVariantOptions,
   validateObjectKey,
   validateRelativeMediaPath
 }

@@ -24,6 +24,61 @@ export const getFeaturedImage = (article) => {
     || ""
 }
 
+export const buildMediaVariantUrl = (baseUrl, width, format, version) => {
+  if (typeof baseUrl !== "string" || !baseUrl) return null
+  if (!/\/api\/v1\/media\/(?:attachments\/[1-9]\d{0,18}|by-path\?path=[^#]+)$/.test(baseUrl)) {
+    return null
+  }
+  const params = new URLSearchParams()
+  params.set("w", String(width))
+  params.set("fmt", String(format))
+  if (version) params.set("v", String(version))
+  const separator = baseUrl.includes("?") ? "&" : "?"
+  return `${baseUrl}${separator}${params.toString()}`
+}
+
+export const buildFormatSrcSet = (baseUrl, variants = [], format = "webp") => {
+  if (!baseUrl || !Array.isArray(variants) || variants.length === 0) return ""
+  const entries = variants
+    .filter((variant) =>
+      variant
+      && variant.format === format
+      && Number.isInteger(Number(variant.width))
+      && Number(variant.width) > 0
+    )
+    .sort((a, b) => Number(a.width) - Number(b.width))
+    .map((variant) => {
+      const url = buildMediaVariantUrl(baseUrl, variant.width, variant.format, variant.version)
+      return url ? `${url} ${variant.width}w` : null
+    })
+    .filter(Boolean)
+  return entries.join(", ")
+}
+
+export const getFeaturedImageMeta = (article) => {
+  const src = getFeaturedImage(article)
+  const responsiveEnabled = import.meta.env?.VITE_RESPONSIVE_IMAGES !== "false"
+  const variants = responsiveEnabled && Array.isArray(article?.featuredImage?.variants)
+    ? article.featuredImage.variants
+    : []
+  const width = Number.isInteger(Number(article?.featuredImage?.width))
+    && Number(article.featuredImage.width) > 0
+    ? Number(article.featuredImage.width)
+    : null
+  const height = Number.isInteger(Number(article?.featuredImage?.height))
+    && Number(article.featuredImage.height) > 0
+    ? Number(article.featuredImage.height)
+    : null
+
+  return {
+    src,
+    variants,
+    width,
+    height,
+    alt: article?.featuredImage?.altText || article?.title || ""
+  }
+}
+
 export const getTrustedImageUrl = (value) =>
   resolveMediaDeliveryUrl(value)
   || getWordPressMediaDeliveryUrl(value)

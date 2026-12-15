@@ -85,7 +85,7 @@ function CategoryPage() {
 
       <div className="category-hero">
         <div className="category-featured">
-          {featured && <ArticleCard post={featured} variant="featured" />}
+          {featured && <ArticleCard post={featured} variant="featured" priority />}
         </div>
         <div className="category-hero-stories">
           <div className="top-stories-row">

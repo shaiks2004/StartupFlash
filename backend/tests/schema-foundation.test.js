@@ -20,6 +20,10 @@ const submissionMigration = fs.readFileSync(
   path.join(__dirname, "../database/migrations/0004_public_submissions.sql"),
   "utf8"
 )
+const variantsMigration = fs.readFileSync(
+  path.join(__dirname, "../database/migrations/0005_media_variants.sql"),
+  "utf8"
+)
 
 test("initial migration creates CMS, relationship, SEO, and legacy metadata tables", () => {
   const requiredTables = [
@@ -81,5 +85,16 @@ test("fourth migration adds durable public submissions without altering CMS cont
   assert.doesNotMatch(
     submissionMigration,
     /\b(DROP\s+TABLE|TRUNCATE|DELETE\s+FROM|UPDATE\s+articles|UPDATE\s+media)\b/i
+  )
+})
+
+test("fifth migration adds media_variants additively without modifying existing media or articles", () => {
+  assert.match(variantsMigration, /CREATE TABLE IF NOT EXISTS media_variants \(/)
+  assert.match(variantsMigration, /REFERENCES media\(id\) ON DELETE CASCADE/)
+  assert.match(variantsMigration, /UNIQUE \(source_type, original_relative_path, width, format\)/)
+  assert.match(variantsMigration, /storage_key TEXT NOT NULL UNIQUE/)
+  assert.doesNotMatch(
+    variantsMigration,
+    /\b(DROP\s+TABLE|TRUNCATE|DELETE\s+FROM|ALTER\s+TABLE\s+media|UPDATE\s+articles|UPDATE\s+media)\b/i
   )
 })

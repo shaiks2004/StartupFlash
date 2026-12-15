@@ -5,10 +5,11 @@ import { formatDate } from "../utils/content"
 import {
   getAuthorName,
   getExcerpt,
-  getFeaturedImage,
+  getFeaturedImageMeta,
   getPrimaryCategory,
   getReadTime
 } from "../utils/wp"
+import ResponsiveImage from "./ResponsiveImage"
 import "../styles/components/hero-editorial.css"
 
 function HeroEditorial({ hero, topStories = [] }) {
@@ -18,7 +19,8 @@ function HeroEditorial({ hero, topStories = [] }) {
     return null
   }
 
-  const heroImage = heroImageFailed ? "" : getFeaturedImage(hero)
+  const heroMeta = getFeaturedImageMeta(hero)
+  const heroImage = heroImageFailed ? "" : heroMeta.src
   const heroCategory = getPrimaryCategory(hero)
   const heroReadTime = getReadTime(hero.contentHtml || hero.excerpt || "")
 
@@ -27,10 +29,15 @@ function HeroEditorial({ hero, topStories = [] }) {
       <div className="editorial-main">
         <Link to={`/article/${hero.slug}`} className="editorial-image">
           {heroImage ? (
-            <img
+            <ResponsiveImage
               src={heroImage}
-              alt={hero.title || "Top story image"}
+              alt={heroMeta.alt || hero.title || "Top story image"}
+              variants={heroMeta.variants}
+              sizes="(max-width: 900px) calc(100vw - 36px), (max-width: 1024px) calc(50vw - 36px), 380px"
+              width={heroMeta.width || 1600}
+              height={heroMeta.height || 900}
               loading="eager"
+              fetchPriority="high"
               decoding="async"
               onError={() => setHeroImageFailed(true)}
             />

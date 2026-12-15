@@ -631,3 +631,30 @@ test("HTTP endpoints return consistent success, validation, 404, and unavailable
     }
   })
 })
+
+test("normalizes valid featuredImage variants and filters invalid entries", async () => {
+  const service = createArticleService({
+    async listPublishedArticles() {
+      return {
+        total: 1,
+        rows: [makeArticleRow({
+          featured_image: {
+            ...makeArticleRow().featured_image,
+            variants: [
+              { width: 320, height: 213, format: "webp", fileSizeBytes: "18400", version: "ab12cd34" },
+              { width: 768, height: 512, format: "AVIF", fileSizeBytes: 29100, version: "ab12cd34" },
+              { width: -10, height: 200, format: "webp", fileSizeBytes: 100, version: "bad" },
+              { width: 320, height: 213, format: "gif", fileSizeBytes: 100, version: "ab12cd34" }
+            ]
+          }
+        })]
+      }
+    }
+  })
+
+  const result = await service.listArticles()
+  assert.deepEqual(result.data[0].featuredImage.variants, [
+    { width: 320, height: 213, format: "webp", fileSizeBytes: 18400, version: "ab12cd34" },
+    { width: 768, height: 512, format: "avif", fileSizeBytes: 29100, version: "ab12cd34" }
+  ])
+})

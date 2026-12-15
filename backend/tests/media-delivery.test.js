@@ -15,8 +15,15 @@ const {
   createTigrisMediaClient,
   createTigrisMediaService,
   getLocalUploadManifestPath,
+  parseVariantOptions,
   validateRelativeMediaPath
 } = require("../services/tigris-media.service")
+const {
+  buildDerivedStorageKey,
+  computeTargetWidths,
+  generateVariantsFromBuffer,
+  processMediaAsset
+} = require("../services/media-variants.service")
 const { parseRange, safeErrorDetails } = require("../controllers/media.controller")
 const {
   buildMediaCacheKey,
@@ -657,4 +664,131 @@ test("Worker cache layer caches validated images, isolates errors, preserves COR
   assert.equal(replaced.headers.get("cf-cache-status"), "MISS")
   assert.equal(replaced.headers.get("etag"), '"etag-v2"')
   assert.equal(await replaced.text(), "img-v2-updated")
+})
+
+test("parseVariantOptions validates supported widths, formats, and versions", () => {
+  assert.equal(parseVariantOptions({}), null)
+  assert.deepEqual(parseVariantOptions({ w: "320" }), {
+    width: 320,
+    format: "webp",
+    version: null
+  })
+  assert.deepEqual(parseVariantOptions({ w: "1440", fmt: "AVIF", v: "abc12345" }), {
+    width: 1440,
+    format: "avif",
+    version: "abc12345"
+  })
+  assert.throws(() => parseVariantOptions({ w: "500" }), (e) => e.status === 400 && e.code === "invalid_media_variant")
+  assert.throws(() => parseVariantOptions({ fmt: "webp" }), (e) => e.status === 400 && e.code === "invalid_media_variant")
+  assert.throws(() => parseVariantOptions({ w: "320", fmt: "png" }), (e) => e.status === 400 && e.code === "invalid_media_variant")
+  assert.throws(() => parseVariantOptions({ v: "../bad" }), (e) => e.status === 400 && e.code === "invalid_media_variant")
+})
+
+test("resolveAttachment serves verified derived variants and falls back safely to originals", async () => {
+  const repository = {
+    async findByAttachmentId(id) {
+      if (id !== "3879") return null
+      return {
+        id: "media-3879",
+        legacy_wp_attachment_id: "3879",
+        original_relative_path: "2026/05/test.png",
+        storage_provider: "tigris",
+        storage_key: "wordpress/uploads/2026/05/test.png",
+        mime_type: "image/png",
+        file_size_bytes: "3025751"
+      }
+    },
+    async findVariantByAttachmentId(id, width, format) {
+      if (id === "3879" && width === 320 && format === "webp") {
+        return {
+          media_id: "media-3879",
+          source_type: "attachment",
+          original_relative_path: "2026/05/test.png",
+          width: 320,
+          height: 213,
+          format: "webp",
+          variant_storage_key: "derived/attachments/3879/v1/320w.webp",
+          variant_mime_type: "image/webp",
+          variant_file_size_bytes: "12345",
+          variant_version: "v1"
+        }
+      }
+      if (id === "3879" && width === 768 && format === "webp") {
+        // Cross-attachment key mismatch must be rejected and fall back to original.
+        return {
+          variant_storage_key: "derived/attachments/9999/v1/768w.webp",
+          variant_mime_type: "image/webp",
+          variant_file_size_bytes: "999"
+        }
+      }
+      return null
+    }
+  }
+
+  const service = createTigrisMediaService(repository, {
+    manifest: {
+      uploaded: [{
+        source_type: "attachment",
+        attachment_id: 3879,
+        relative_path: "2026/05/test.png",
+        key: "wordpress/uploads/2026/05/test.png",
+        status: "uploaded_verified"
+      }]
+    }
+  })
+
+  const variant = await service.resolveAttachment("3879", { width: 320, format: "webp", version: "v1" })
+  assert.equal(variant.key, "derived/attachments/3879/v1/320w.webp")
+  assert.equal(variant.mimeType, "image/webp")
+  assert.equal(variant.isVariant, true)
+  assert.equal(variant.versionMatched, true)
+
+  const missingFallback = await service.resolveAttachment("3879", { width: 1440, format: "avif", version: "v1" })
+  assert.equal(missingFallback.key, "wordpress/uploads/2026/05/test.png")
+  assert.equal(missingFallback.fallbackFromVariant, true)
+
+  const mismatchedPrefixFallback = await service.resolveAttachment("3879", { width: 768, format: "webp" })
+  assert.equal(mismatchedPrefixFallback.key, "wordpress/uploads/2026/05/test.png")
+  assert.equal(mismatchedPrefixFallback.fallbackFromVariant, true)
+})
+
+test("media-variants service generates WebP/AVIF derivatives without upscaling and skips SVG", async () => {
+  assert.deepEqual(computeTargetWidths(960), [240, 320, 768])
+  assert.deepEqual(computeTargetWidths(1600), [240, 320, 768, 1440])
+  assert.equal(
+    buildDerivedStorageKey({
+      sourceType: "attachment",
+      attachmentId: 3879,
+      originalRelativePath: "2026/05/x.png",
+      version: "abcd1234",
+      width: 320,
+      format: "webp"
+    }),
+    "derived/attachments/3879/abcd1234/320w.webp"
+  )
+
+  const svgSkipped = await generateVariantsFromBuffer(Buffer.from("<svg/>"), { mimeType: "image/svg+xml" })
+  assert.equal(svgSkipped.skipped, true)
+
+  const sharp = require("node:path").join(__dirname, "../../node_modules/sharp")
+  const sharpFn = require(sharp)
+  const samplePng = await sharpFn({
+    create: { width: 400, height: 200, channels: 3, background: { r: 255, g: 107, b: 26 } }
+  }).png().toBuffer()
+
+  const dryResult = await processMediaAsset({
+    attachmentId: 4331,
+    originalRelativePath: "2026/10/sample.png",
+    mimeType: "image/png",
+    inputBuffer: samplePng,
+    formats: ["webp", "avif"],
+    dryRun: true,
+    sharpImpl: sharpFn
+  })
+  assert.equal(dryResult.skipped, false)
+  assert.equal(dryResult.uploadedCount, 0)
+  assert.deepEqual(
+    dryResult.variants.map((v) => `${v.width}w.${v.format}`),
+    ["240w.webp", "240w.avif", "320w.webp", "320w.avif"]
+  )
 })

@@ -43,6 +43,31 @@ class TestClient {
       return { rowCount: 0, rows: [] };
     }
 
+    if (text.includes("FROM media_variants AS mv")) {
+      counters.dbMediaQueries += 1;
+      const [attachmentId, width, format] = values;
+      if (attachmentId === "3879" && width === 320 && format === "webp") {
+        return {
+          rowCount: 1,
+          rows: [{
+            media_id: "media-3879",
+            source_type: "attachment",
+            original_relative_path: "2026/05/ChatGPT-Image-May-3-2026-06_18_22-PM.png",
+            width: 320,
+            height: 213,
+            format: "webp",
+            variant_storage_key: "derived/attachments/3879/v1/320w.webp",
+            variant_mime_type: "image/webp",
+            variant_file_size_bytes: String(MOCK_WEBP_BYTES.byteLength),
+            variant_version: "v1",
+            legacy_wp_attachment_id: "3879",
+            original_storage_key: "wordpress/uploads/2026/05/ChatGPT-Image-May-3-2026-06_18_22-PM.png"
+          }]
+        };
+      }
+      return { rowCount: 0, rows: [] };
+    }
+
     if (text.includes("FROM media")) {
       counters.dbMediaQueries += 1;
       if (values[0] === "4344") {
@@ -153,6 +178,10 @@ const tigrisRequestHandler = new FetchHttpHandler({
       payload = mockState.bytes;
       contentType = "image/webp";
       etag = mockState.etag;
+    } else if (url.pathname === "/startupflash-media/derived/attachments/3879/v1/320w.webp") {
+      payload = MOCK_WEBP_BYTES;
+      contentType = "image/webp";
+      etag = '"mock-3879-320w-webp"';
     } else if (url.pathname === "/startupflash-media/wordpress/uploads/2026/05/ChatGPT-Image-May-3-2026-06_18_22-PM.png") {
       if (mockState.failNext3879) {
         mockState.failNext3879 = false;

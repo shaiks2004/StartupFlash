@@ -6,12 +6,17 @@ const {
 const { FetchHttpHandler } = require("@smithy/fetch-http-handler")
 const { mediaRepository } = require("../repositories/media.repository")
 const {
+  APPROVED_VARIANT_FORMATS,
+  APPROVED_VARIANT_WIDTHS,
+  DERIVED_ATTACHMENT_KEY_PREFIX,
+  DERIVED_INLINE_KEY_PREFIX,
   IMAGE_CONTENT_TYPE,
   MediaRequestError,
   createLocalManifestReader,
   createTigrisMediaClient: createCoreTigrisMediaClient,
   createTigrisMediaService: createCoreTigrisMediaService,
   getLocalUploadManifestPath,
+  parseVariantOptions,
   validateObjectKey,
   validateRelativeMediaPath
 } = require("./tigris-media.core")
@@ -46,12 +51,17 @@ function createTigrisMediaService(repository = mediaRepository, options = {}) {
 const tigrisMediaService = createTigrisMediaService()
 
 module.exports = {
+  APPROVED_VARIANT_FORMATS,
+  APPROVED_VARIANT_WIDTHS,
+  DERIVED_ATTACHMENT_KEY_PREFIX,
+  DERIVED_INLINE_KEY_PREFIX,
   IMAGE_CONTENT_TYPE,
   MediaRequestError,
   createTigrisMediaClient,
   createTigrisMediaService,
   createLocalManifestReader,
   getLocalUploadManifestPath,
+  parseVariantOptions,
   tigrisMediaService,
   validateObjectKey,
   validateRelativeMediaPath
