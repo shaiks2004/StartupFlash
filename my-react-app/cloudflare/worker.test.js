@@ -67,6 +67,13 @@ test('article metadata uses the canonical site and the backend media proxy', () 
     'https://api.startupflash.in/api/v1/media/attachments/42'
   )
   assert.equal(
+    getArticleImageUrl(
+      { featuredImage: { mediaUrl: '/api/v1/media/assets/85c4c65f-db65-4ec0-9b6f-80fae2a729da' } },
+      'https://api.startupflash.in'
+    ),
+    'https://api.startupflash.in/api/v1/media/assets/85c4c65f-db65-4ec0-9b6f-80fae2a729da'
+  )
+  assert.equal(
     getArticleImageUrl({ featuredImage: null }, 'https://api.startupflash.in'),
     ''
   )
@@ -94,6 +101,32 @@ test('sitemap is fetched from the API and returned with XML caching headers', as
   assert.match(response.headers.get('content-type'), /application\/xml/)
   assert.match(response.headers.get('cache-control'), /s-maxage=300/)
   assert.equal(await response.text(), '<urlset/>')
+})
+
+test('robots.txt delegates directly to static assets without hitting article or sitemap handlers', async () => {
+  let assetRequestedPath = null
+  const worker = createFrontendWorker({
+    fetchImpl: async () => assert.fail('robots.txt must not call upstream API')
+  })
+  const response = await worker.fetch(
+    new Request('https://startupflash.in/robots.txt'),
+    {
+      API_ORIGIN: 'https://api.startupflash.in',
+      ASSETS: {
+        fetch: async (req) => {
+          assetRequestedPath = new URL(req.url).pathname
+          return new Response('User-agent: *\nAllow: /\n', {
+            status: 200,
+            headers: { 'Content-Type': 'text/plain; charset=utf-8' }
+          })
+        }
+      }
+    }
+  )
+  assert.equal(assetRequestedPath, '/robots.txt')
+  assert.equal(response.status, 200)
+  assert.match(response.headers.get('content-type'), /^text\/plain/i)
+  assert.match(await response.text(), /User-agent: \*/)
 })
 
 test('article document receives escaped SEO metadata and does not invent an image', async () => {

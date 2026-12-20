@@ -4,9 +4,14 @@ const { mediaRepository } = require("../repositories/media.repository")
 
 const ATTACHMENT_KEY_PREFIX = "wordpress/uploads/"
 const INLINE_KEY_PREFIX = "wordpress/inline/"
+const CMS_UPLOAD_KEY_PREFIX = "media/cms/uploads/"
+const LEGACY_CMS_UPLOAD_KEY_PREFIX = "cms/uploads/"
+const CMS_UPLOAD_KEY_PREFIXES = [CMS_UPLOAD_KEY_PREFIX, LEGACY_CMS_UPLOAD_KEY_PREFIX]
 const DERIVED_ATTACHMENT_KEY_PREFIX = "derived/attachments/"
 const DERIVED_INLINE_KEY_PREFIX = "derived/inline/"
 const IMAGE_CONTENT_TYPE = /^image\/(?:avif|bmp|gif|jpeg|png|svg\+xml|tiff|webp|x-icon|vnd\.microsoft\.icon)$/i
+const CMS_UPLOAD_CONTENT_TYPE = /^image\/(?:avif|jpeg|png|webp)$/i
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const APPROVED_VARIANT_WIDTHS = new Set([240, 320, 768, 1440])
 const APPROVED_VARIANT_FORMATS = new Set(["webp", "avif"])
 const VARIANT_VERSION_PATTERN = /^[a-z0-9_-]{1,32}$/i
@@ -38,6 +43,10 @@ function validateObjectKey(key, expectedPrefix) {
     && key.startsWith(expectedPrefix)
     && !key.includes("\\")
     && !key.split("/").some((part) => part === "." || part === "..")
+}
+
+function isCmsMediaStorageKey(key) {
+  return CMS_UPLOAD_KEY_PREFIXES.some((prefix) => validateObjectKey(key, prefix))
 }
 
 function parseVariantOptions({ w, fmt, v } = {}) {
@@ -208,6 +217,7 @@ function createTigrisMediaService(repository = mediaRepository, options = {}) {
   const S3ClientClass = options.S3Client || s3Options.S3Client
   const HeadObjectCommandClass = options.HeadObjectCommand || s3Options.HeadObjectCommand
   const GetObjectCommandClass = options.GetObjectCommand || s3Options.GetObjectCommand
+  const PutObjectCommandClass = options.PutObjectCommand || s3Options.PutObjectCommand
   const FetchHttpHandlerClass = options.FetchHttpHandler || s3Options.FetchHttpHandler
   const getDefaultConnection = options.getDefaultConnection
 
@@ -371,6 +381,50 @@ function createTigrisMediaService(repository = mediaRepository, options = {}) {
     throw new MediaRequestError(404, "media_not_found", "Image not found")
   }
 
+  async function resolveCmsAsset(assetId) {
+    if (typeof assetId !== "string" || !UUID_REGEX.test(assetId)) {
+      throw new MediaRequestError(400, "invalid_media_id", "A valid media asset ID is required")
+    }
+    if (typeof repository.findCmsAssetById !== "function") {
+      throw new MediaRequestError(404, "media_not_found", "Image not found")
+    }
+    const record = await repository.findCmsAssetById(assetId)
+    if (!record
+      || record.storage_provider !== "tigris"
+      || !isCmsMediaStorageKey(record.storage_key)
+      || !CMS_UPLOAD_CONTENT_TYPE.test(String(record.mime_type || ""))) {
+      throw new MediaRequestError(404, "media_not_found", "Image not found")
+    }
+    return {
+      key: record.storage_key,
+      mimeType: record.mime_type,
+      fileSize: record.file_size_bytes,
+      originalRelativePath: record.original_relative_path,
+      isDerivative: false,
+      fallbackFromVariant: false
+    }
+  }
+
+  async function uploadCmsObject({ key, body, mimeType }) {
+    if (!validateObjectKey(key, CMS_UPLOAD_KEY_PREFIX)) {
+      throw new MediaRequestError(400, "invalid_media_path", "Invalid media storage key")
+    }
+    if (!CMS_UPLOAD_CONTENT_TYPE.test(String(mimeType || ""))) {
+      throw new MediaRequestError(400, "unsupported_media_type", "Only PNG, JPEG, WebP, and AVIF images are supported")
+    }
+    if (typeof PutObjectCommandClass !== "function") {
+      throw new MediaRequestError(503, "media_unavailable", "Media upload capability is not configured")
+    }
+    const { bucket, client } = getConnection()
+    await client.send(new PutObjectCommandClass({
+      Bucket: bucket,
+      Key: key,
+      Body: body,
+      ContentType: mimeType
+    }))
+    return { bucket, key, mimeType, size: body.byteLength }
+  }
+
   async function openObject(media, openOptions = {}) {
     if (openOptions.headOnly) {
       if (typeof HeadObjectCommandClass !== "function") {
@@ -469,22 +523,29 @@ function createTigrisMediaService(repository = mediaRepository, options = {}) {
 
   return {
     resolveAttachment,
+    resolveCmsAsset,
     resolvePath,
-    openObject
+    openObject,
+    uploadCmsObject
   }
 }
 
 module.exports = {
   APPROVED_VARIANT_FORMATS,
   APPROVED_VARIANT_WIDTHS,
+  CMS_UPLOAD_CONTENT_TYPE,
+  CMS_UPLOAD_KEY_PREFIX,
+  CMS_UPLOAD_KEY_PREFIXES,
   DERIVED_ATTACHMENT_KEY_PREFIX,
   DERIVED_INLINE_KEY_PREFIX,
   IMAGE_CONTENT_TYPE,
+  LEGACY_CMS_UPLOAD_KEY_PREFIX,
   MediaRequestError,
   createLocalManifestReader,
   createTigrisMediaClient,
   createTigrisMediaService,
   getLocalUploadManifestPath,
+  isCmsMediaStorageKey,
   parseVariantOptions,
   validateObjectKey,
   validateRelativeMediaPath

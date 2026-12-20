@@ -1,0 +1,9 @@
+User-agent: *
+Allow: /
+Disallow: /admin
+Disallow: /workspace
+Disallow: /login
+Disallow: /accept-invitation
+Disallow: /api/
+
+Sitemap: https://startupflash.in/sitemap.xml

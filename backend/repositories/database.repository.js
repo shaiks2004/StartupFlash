@@ -83,5 +83,6 @@ function createDatabaseQuery({ getPool = getDatabasePool, query: injectedQuery }
 
 module.exports = {
   createDatabaseQuery,
-  DatabaseUnavailableError
+  DatabaseUnavailableError,
+  isConnectionFailure
 }

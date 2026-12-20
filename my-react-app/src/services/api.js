@@ -27,12 +27,34 @@ const API_ORIGIN = import.meta.env?.DEV
   )
 const API_V1_PATH = "/api/v1"
 
+const MEDIA_DELIVERY_PATH_REGEX = /^\/api\/v1\/media\/(?:attachments\/[1-9]\d{0,18}|assets\/[0-9a-f-]{36}|by-path\?path=[^#]*)$/i
+
 export const resolveMediaDeliveryUrl = (value) => {
-  if (typeof value !== "string"
-    || !/^\/api\/v1\/media\/(?:attachments\/[1-9]\d{0,18}|by-path\?path=[^#]*)$/.test(value)) {
+  if (typeof value !== "string" || !value.trim() || value !== value.trim()) {
     return null
   }
-  return `${API_ORIGIN}${value}`
+  if (MEDIA_DELIVERY_PATH_REGEX.test(value)) {
+    return `${API_ORIGIN}${value}`
+  }
+
+  try {
+    const parsed = new URL(value)
+    const trustedApiOrigins = new Set(["https://api.startupflash.in"])
+    if (API_ORIGIN) trustedApiOrigins.add(API_ORIGIN)
+    if (!trustedApiOrigins.has(parsed.origin)
+      || parsed.username
+      || parsed.password
+      || parsed.hash) {
+      return null
+    }
+    const pathAndQuery = `${parsed.pathname}${parsed.search}`
+    if (!MEDIA_DELIVERY_PATH_REGEX.test(pathAndQuery)) {
+      return null
+    }
+    return `${API_ORIGIN}${pathAndQuery}`
+  } catch {
+    return null
+  }
 }
 
 export const getWordPressMediaDeliveryUrl = (value) => {
@@ -241,6 +263,18 @@ export const getArticleBySlug = async (slug) =>
   adaptArticleDetailResponse(
     await fetchJson(`${API_V1_PATH}/articles/${encodeURIComponent(slug)}`)
   )
+
+export const getRelatedArticles = async (slug, { limit = 4 } = {}) => {
+  const response = await fetchJson(
+    `${API_V1_PATH}/articles/${encodeURIComponent(slug)}/related`,
+    { limit }
+  )
+  const items = Array.isArray(response?.data) ? response.data.map(adaptArticle).filter(Boolean) : []
+  return {
+    data: items,
+    meta: response?.meta || { strategy: "unknown", count: items.length }
+  }
+}
 
 export const getCategories = async () =>
   adaptCategoriesResponse(await fetchJson(`${API_V1_PATH}/categories`))

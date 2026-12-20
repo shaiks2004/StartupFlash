@@ -57,7 +57,7 @@ function getCanonicalUrl(article, slug) {
 function getArticleImageUrl(article, apiOrigin) {
   const mediaUrl = article.featuredImage?.mediaUrl
   if (typeof mediaUrl === 'string'
-    && /^\/api\/v1\/media\/attachments\/[1-9]\d{0,18}$/.test(mediaUrl)) {
+    && /^\/api\/v1\/media\/(?:attachments\/[1-9]\d{0,18}|assets\/[0-9a-f-]{36})$/i.test(mediaUrl)) {
     return new URL(mediaUrl, apiOrigin).href
   }
 

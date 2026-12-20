@@ -1,5 +1,5 @@
 const { DatabaseUnavailableError } = require("../repositories/article.repository")
-const { ArticleRequestError, articleService } = require("../services/article.service")
+const { ArticleRequestError, articleService, validateSlug } = require("../services/article.service")
 
 function safeErrorCode(error) {
   return typeof error.code === "string" && /^[A-Z0-9_-]{1,32}$/.test(error.code)
@@ -7,7 +7,7 @@ function safeErrorCode(error) {
     : "UNKNOWN"
 }
 
-function createArticleController(service = articleService, logger = console) {
+function createArticleController(service = articleService, logger = console, { recommendationService = null } = {}) {
   function respondWithError(error, res) {
     if (error instanceof ArticleRequestError) {
       return res.status(400).json({
@@ -56,6 +56,44 @@ function createArticleController(service = articleService, logger = console) {
           })
         }
         return res.status(200).json({ data: article })
+      } catch (error) {
+        return respondWithError(error, res)
+      }
+    },
+
+    async getRelated(req, res) {
+      try {
+        if (!recommendationService) {
+          return res.status(503).json({
+            error: {
+              code: "service_unavailable",
+              message: "Related article service is temporarily unavailable"
+            }
+          })
+        }
+        const slug = validateSlug(req.params.slug)
+        const requestedLimit = Number(req.query?.limit || 4)
+        const limit = Number.isInteger(requestedLimit) && requestedLimit >= 3 && requestedLimit <= 5
+          ? requestedLimit
+          : 4
+
+        const result = await recommendationService.getRelatedArticles(slug, { limit })
+        if (!result) {
+          return res.status(404).json({
+            error: {
+              code: "article_not_found",
+              message: "Article not found"
+            }
+          })
+        }
+        res.set("Cache-Control", "public, max-age=60, s-maxage=300, stale-while-revalidate=600")
+        return res.status(200).json({
+          data: result.items,
+          meta: {
+            strategy: result.strategy,
+            count: result.items.length
+          }
+        })
       } catch (error) {
         return respondWithError(error, res)
       }

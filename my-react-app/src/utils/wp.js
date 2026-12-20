@@ -19,7 +19,8 @@ export const getFeaturedImage = (article) => {
   const contentImage = article?.contentHtml?.match(
     /<img[^>]+src=["']([^"']+)["']/i
   )?.[1]
-  return getWordPressMediaDeliveryUrl(contentImage)
+  return resolveMediaDeliveryUrl(contentImage)
+    || getWordPressMediaDeliveryUrl(contentImage)
     || getTrustedPublicMediaUrl(contentImage)
     || ""
 }
@@ -83,6 +84,22 @@ export const getTrustedImageUrl = (value) =>
   resolveMediaDeliveryUrl(value)
   || getWordPressMediaDeliveryUrl(value)
   || getTrustedPublicMediaUrl(value)
+
+export const normalizeRichMediaUrls = (html = "") => {
+  if (!html || typeof window === "undefined" || typeof DOMParser === "undefined") {
+    return html || ""
+  }
+  const parser = new DOMParser()
+  const doc = parser.parseFromString(html, "text/html")
+  doc.querySelectorAll("img").forEach((img) => {
+    const rawSrc = img.getAttribute("src")
+    const resolved = getTrustedImageUrl(rawSrc)
+    if (resolved) {
+      img.setAttribute("src", resolved)
+    }
+  })
+  return doc.body.innerHTML
+}
 
 export const getAuthorName = (article) =>
   article?.author?.displayName || "StartupFlash"

@@ -6,8 +6,8 @@ const { getDatabasePool } = require("../config/database")
 const migrationsDirectory = path.join(__dirname, "migrations")
 const migrationNamePattern = /^\d{4}_[a-z0-9_-]+\.sql$/
 
-async function runMigrations() {
-  const pool = getDatabasePool()
+async function runMigrations({ pool: providedPool, closePool = true } = {}) {
+  const pool = providedPool || getDatabasePool()
   const client = await pool.connect()
 
   try {
@@ -61,12 +61,18 @@ async function runMigrations() {
     }
   } finally {
     client.release()
-    await pool.end()
+    if (closePool && !providedPool) {
+      await pool.end()
+    }
   }
 }
 
-runMigrations().catch((error) => {
-  const code = error.code ? ` (${error.code})` : ""
-  console.error(`Database migrations failed${code}. Check DATABASE_URL and migration SQL.`)
-  process.exitCode = 1
-})
+if (require.main === module) {
+  runMigrations().catch((error) => {
+    const code = error.code ? ` (${error.code})` : ""
+    console.error(`Database migrations failed${code}. Check DATABASE_URL and migration SQL.`)
+    process.exitCode = 1
+  })
+}
+
+module.exports = { runMigrations }

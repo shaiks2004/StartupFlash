@@ -1,5 +1,6 @@
 const DEFAULT_CACHE_CONTROL = "public, max-age=86400, stale-while-revalidate=604800"
 const MEDIA_ATTACHMENTS_PREFIX = "/api/v1/media/attachments/"
+const MEDIA_ASSETS_PREFIX = "/api/v1/media/assets/"
 const MEDIA_BY_PATH_ROUTE = "/api/v1/media/by-path"
 
 function parseAllowedOrigins(corsOriginEnv) {
@@ -13,6 +14,8 @@ function isMediaCacheRoute(pathname) {
   return pathname === MEDIA_BY_PATH_ROUTE
     || (pathname.startsWith(MEDIA_ATTACHMENTS_PREFIX)
       && pathname.length > MEDIA_ATTACHMENTS_PREFIX.length)
+    || (pathname.startsWith(MEDIA_ASSETS_PREFIX)
+      && pathname.length > MEDIA_ASSETS_PREFIX.length)
 }
 
 function normalizeCacheVersion(version) {

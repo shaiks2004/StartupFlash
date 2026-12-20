@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react"
 import { NavLink } from "react-router-dom"
 import { Menu, Search, X } from "lucide-react"
+import { useAuth } from "../hooks/useAuth"
 import { useCategories } from "../hooks/useCategories"
 import "../styles/components/header.css"
 
 function Header({ onSearchOpen }) {
   const { categories } = useCategories()
+  const { user, hasAnyPermission, hasRole, logout } = useAuth()
   const navItems = [
     { label: "Home", to: "/" },
     ...categories.map((category) => ({
@@ -128,6 +130,23 @@ function Header({ onSearchOpen }) {
           <a className="subscribe-btn" href="#newsletter">
             Subscribe
           </a>
+          {user && (
+            <div className="header-account-links">
+              <NavLink
+                to={(hasAnyPermission(["users.manage", "invitations.read"]) || hasRole("admin")) ? "/admin" : "/workspace"}
+                className="header-account-btn"
+              >
+                CMS
+              </NavLink>
+              <button
+                type="button"
+                className="header-account-btn"
+                onClick={logout}
+              >
+                Sign out
+              </button>
+            </div>
+          )}
           <NavLink
             className="mobile-nav-featured featured-btn"
             to="/get-featured"

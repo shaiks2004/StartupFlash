@@ -71,6 +71,12 @@ function buildArticleColumns(includeVariants = true) {
           AND featured.storage_key LIKE 'wordpress/uploads/%'
           AND featured.legacy_wp_attachment_id IS NOT NULL
         THEN '/api/v1/media/attachments/' || featured.legacy_wp_attachment_id::text
+        WHEN featured.storage_provider = 'tigris'
+          AND (
+            featured.storage_key LIKE 'media/cms/uploads/%'
+            OR featured.storage_key LIKE 'cms/uploads/%'
+          )
+        THEN '/api/v1/media/assets/' || featured.id::text
         ELSE NULL
       END${variantsField}
     )

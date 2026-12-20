@@ -16,6 +16,24 @@ WHERE legacy_wp_attachment_id = $1
 LIMIT 1
 `
 
+const FIND_CMS_MEDIA_ASSET_BY_ID_SQL = `
+SELECT
+  id,
+  original_relative_path,
+  storage_provider,
+  storage_key,
+  mime_type,
+  file_size_bytes
+FROM media
+WHERE id = $1
+  AND storage_provider = 'tigris'
+  AND (
+    storage_key LIKE 'media/cms/uploads/%'
+    OR storage_key LIKE 'cms/uploads/%'
+  )
+LIMIT 1
+`
+
 const FIND_MEDIA_BY_RELATIVE_PATH_SQL = `
 SELECT
   id,
@@ -145,6 +163,11 @@ function createMediaRepository(options = {}) {
       return result.rows[0] || null
     },
 
+    async findCmsAssetById(assetId) {
+      const result = await query(FIND_CMS_MEDIA_ASSET_BY_ID_SQL, [assetId])
+      return result.rows[0] || null
+    },
+
     async findByRelativePath(relativePath) {
       const result = await query(FIND_MEDIA_BY_RELATIVE_PATH_SQL, [relativePath])
       return result.rows[0] || null
@@ -198,6 +221,7 @@ const mediaRepository = createMediaRepository()
 
 module.exports = {
   BACKFILL_MEDIA_DIMENSIONS_SQL,
+  FIND_CMS_MEDIA_ASSET_BY_ID_SQL,
   FIND_MEDIA_BY_ATTACHMENT_ID_SQL,
   FIND_MEDIA_BY_RELATIVE_PATH_SQL,
   FIND_VARIANT_BY_ATTACHMENT_ID_SQL,

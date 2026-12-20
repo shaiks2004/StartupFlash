@@ -12,6 +12,22 @@ const AboutUs = lazy(() => import("./components/aboutus"))
 const Contact = lazy(() => import("./pages/Contact"))
 const Advertise = lazy(() => import("./pages/Advertise"))
 const Policies = lazy(() => import("./pages/Policies"))
+const LoginPage = lazy(() => import("./pages/LoginPage"))
+const AcceptInvitationPage = lazy(() => import("./pages/AcceptInvitationPage"))
+const ProtectedRoute = lazy(() => import("./components/ProtectedRoute"))
+
+const CmsLayout = lazy(() => import("./components/cms/CmsLayout"))
+const CmsDashboardPage = lazy(() => import("./pages/cms/CmsDashboardPage"))
+const CmsArticlesPage = lazy(() => import("./pages/cms/CmsArticlesPage"))
+const CmsArticleEditorPage = lazy(() => import("./pages/cms/CmsArticleEditorPage"))
+const CmsReviewDeskPage = lazy(() => import("./pages/cms/CmsReviewDeskPage"))
+const CmsSubmissionsPage = lazy(() => import("./pages/cms/CmsSubmissionsPage"))
+const CmsUsersPage = lazy(() => import("./pages/cms/CmsUsersPage"))
+const CmsInvitationsPage = lazy(() => import("./pages/cms/CmsInvitationsPage"))
+const CmsMediaPage = lazy(() => import("./pages/cms/CmsMediaPage"))
+const CmsTaxonomyPage = lazy(() => import("./pages/cms/CmsTaxonomyPage"))
+const CmsSettingsPage = lazy(() => import("./pages/cms/CmsSettingsPage"))
+const CmsProfilePage = lazy(() => import("./pages/cms/CmsProfilePage"))
 
 function RouteFallback() {
   return (
@@ -25,8 +41,136 @@ function App() {
   return (
     <Suspense fallback={<RouteFallback />}>
       <Routes>
+        <Route
+          element={(
+            <ProtectedRoute requiredPermissions={["articles.read.own", "articles.read"]}>
+              <CmsLayout />
+            </ProtectedRoute>
+          )}
+        >
+          <Route
+            path="/admin"
+            element={(
+              <ProtectedRoute requiredRoles={["admin", "editor"]}>
+                <CmsDashboardPage mode="admin" />
+              </ProtectedRoute>
+            )}
+          />
+          <Route
+            path="/admin/articles"
+            element={(
+              <ProtectedRoute requiredRoles={["admin", "editor"]} requiredPermissions={["articles.read"]}>
+                <CmsArticlesPage mode="admin" />
+              </ProtectedRoute>
+            )}
+          />
+          <Route
+            path="/admin/articles/new"
+            element={(
+              <ProtectedRoute requiredRoles={["admin", "editor"]} requiredPermissions={["articles.create"]}>
+                <CmsArticleEditorPage mode="admin" />
+              </ProtectedRoute>
+            )}
+          />
+          <Route
+            path="/admin/articles/:id/edit"
+            element={(
+              <ProtectedRoute requiredRoles={["admin", "editor"]} requiredPermissions={["articles.read"]}>
+                <CmsArticleEditorPage mode="admin" />
+              </ProtectedRoute>
+            )}
+          />
+          <Route
+            path="/admin/review"
+            element={(
+              <ProtectedRoute requiredRoles={["admin", "editor"]} requiredPermissions={["articles.review", "articles.publish"]}>
+                <CmsReviewDeskPage />
+              </ProtectedRoute>
+            )}
+          />
+          <Route
+            path="/admin/users"
+            element={(
+              <ProtectedRoute requiredRoles={["admin", "editor"]} requiredPermissions={["users.read"]}>
+                <CmsUsersPage />
+              </ProtectedRoute>
+            )}
+          />
+          <Route
+            path="/admin/invitations"
+            element={(
+              <ProtectedRoute requiredRoles={["admin", "editor"]} requiredPermissions={["invitations.create", "invitations.read"]}>
+                <CmsInvitationsPage />
+              </ProtectedRoute>
+            )}
+          />
+          <Route
+            path="/admin/media"
+            element={(
+              <ProtectedRoute requiredRoles={["admin", "editor"]} requiredPermissions={["media.manage.own", "settings.manage"]}>
+                <CmsMediaPage mode="admin" />
+              </ProtectedRoute>
+            )}
+          />
+          <Route
+            path="/admin/categories"
+            element={(
+              <ProtectedRoute requiredRoles={["admin", "editor"]} requiredPermissions={["categories.manage", "tags.manage"]}>
+                <CmsTaxonomyPage />
+              </ProtectedRoute>
+            )}
+          />
+          <Route
+            path="/admin/settings"
+            element={(
+              <ProtectedRoute requiredRoles={["admin"]} requiredPermissions={["settings.manage", "audit.read"]}>
+                <CmsSettingsPage />
+              </ProtectedRoute>
+            )}
+          />
+
+          <Route
+            path="/workspace"
+            element={<CmsDashboardPage mode="writer" />}
+          />
+          <Route
+            path="/workspace/articles"
+            element={<CmsArticlesPage mode="writer" />}
+          />
+          <Route
+            path="/workspace/articles/new"
+            element={(
+              <ProtectedRoute requiredPermissions={["articles.create"]}>
+                <CmsArticleEditorPage mode="writer" />
+              </ProtectedRoute>
+            )}
+          />
+          <Route
+            path="/workspace/articles/:id/edit"
+            element={<CmsArticleEditorPage mode="writer" />}
+          />
+          <Route
+            path="/workspace/submissions"
+            element={<CmsSubmissionsPage />}
+          />
+          <Route
+            path="/workspace/media"
+            element={(
+              <ProtectedRoute requiredPermissions={["media.manage.own"]}>
+                <CmsMediaPage mode="writer" />
+              </ProtectedRoute>
+            )}
+          />
+          <Route
+            path="/workspace/profile"
+            element={<CmsProfilePage />}
+          />
+        </Route>
+
         <Route element={<MainLayout />}>
           <Route path="/" element={<Home />} />
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/accept-invitation" element={<AcceptInvitationPage />} />
           <Route path="/flash-view" element={<CategoryPage />} />
           <Route path="/metrics" element={<CategoryPage />} />
           <Route path="/funding" element={<CategoryPage />} />

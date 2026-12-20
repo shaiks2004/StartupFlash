@@ -1,5 +1,6 @@
 const assert = require("node:assert/strict")
 const { spawn } = require("node:child_process")
+const crypto = require("node:crypto")
 const net = require("node:net")
 const path = require("node:path")
 const test = require("node:test")
@@ -186,7 +187,7 @@ test("Express API runs in the local Cloudflare Workers runtime", {
   )
 
   const missMetrics = await (await fetch(`${baseUrl}/__test/metrics`)).json()
-  assert.deepEqual(missMetrics, { dbMediaQueries: 1, s3Head: 0, s3Get: 1 })
+  assert.deepEqual(missMetrics, { dbMediaQueries: 1, s3Head: 0, s3Get: 1, jwksFetches: 0 })
 
   // Cache HIT with allowed CORS origin shares cache entry without hitting DB or Tigris.
   const mediaHit = await fetch(`${baseUrl}/api/v1/media/attachments/4344`, {
@@ -202,7 +203,7 @@ test("Express API runs in the local Cloudflare Workers runtime", {
   )
   assert.deepEqual(
     await (await fetch(`${baseUrl}/__test/metrics`)).json(),
-    { dbMediaQueries: 1, s3Head: 0, s3Get: 1 }
+    { dbMediaQueries: 1, s3Head: 0, s3Get: 1, jwksFetches: 0 }
   )
 
   // Disallowed origin must still be rejected even when cached.
@@ -219,7 +220,7 @@ test("Express API runs in the local Cloudflare Workers runtime", {
   assert.equal(mediaNotModified.headers.get("cf-cache-status"), "HIT")
   assert.deepEqual(
     await (await fetch(`${baseUrl}/__test/metrics`)).json(),
-    { dbMediaQueries: 1, s3Head: 0, s3Get: 1 }
+    { dbMediaQueries: 1, s3Head: 0, s3Get: 1, jwksFetches: 0 }
   )
 
   // Range request bypasses full-object cache and returns 206 partial content.
@@ -291,4 +292,194 @@ test("Express API runs in the local Cloudflare Workers runtime", {
   assert.deepEqual(await mediaMissing.json(), {
     error: { code: "media_not_found", message: "Image not found" }
   })
+
+  // CMS asset delivery (/api/v1/media/assets/:assetId) in workerd for legacy cms/uploads/ and unified media/cms/uploads/
+  const cmsLegacyMiss = await fetch(`${baseUrl}/api/v1/media/assets/55555555-5555-4555-8555-555555555551`)
+  assert.equal(cmsLegacyMiss.status, 200)
+  assert.equal(cmsLegacyMiss.headers.get("cf-cache-status"), "MISS")
+  assert.equal(cmsLegacyMiss.headers.get("content-type"), "image/png")
+  assert.equal(cmsLegacyMiss.headers.get("x-content-type-options"), "nosniff")
+  assert.equal((await cmsLegacyMiss.arrayBuffer()).byteLength, 8)
+
+  const cmsUnifiedMiss = await fetch(`${baseUrl}/api/v1/media/assets/55555555-5555-4555-8555-555555555552`)
+  assert.equal(cmsUnifiedMiss.status, 200)
+  assert.equal(cmsUnifiedMiss.headers.get("cf-cache-status"), "MISS")
+  assert.equal(cmsUnifiedMiss.headers.get("content-type"), "image/jpeg")
+  assert.equal((await cmsUnifiedMiss.arrayBuffer()).byteLength, 12)
+
+  // Cache HIT preserves exact per-asset object & MIME type without mixing entries
+  const metricsBeforeCmsHit = await (await fetch(`${baseUrl}/__test/metrics`)).json()
+  const cmsUnifiedHit = await fetch(`${baseUrl}/api/v1/media/assets/55555555-5555-4555-8555-555555555552`, {
+    headers: { Origin: "https://startupflash.in" }
+  })
+  assert.equal(cmsUnifiedHit.status, 200)
+  assert.equal(cmsUnifiedHit.headers.get("cf-cache-status"), "HIT")
+  assert.equal(cmsUnifiedHit.headers.get("content-type"), "image/jpeg")
+  assert.equal(cmsUnifiedHit.headers.get("access-control-allow-origin"), "https://startupflash.in")
+  assert.equal((await cmsUnifiedHit.arrayBuffer()).byteLength, 12)
+  assert.deepEqual(await (await fetch(`${baseUrl}/__test/metrics`)).json(), metricsBeforeCmsHit)
+
+  // Backup prefix and unknown UUID are never publicly served (404, uncached)
+  const cmsBackupRes = await fetch(`${baseUrl}/api/v1/media/assets/55555555-5555-4555-8555-555555555553`)
+  assert.equal(cmsBackupRes.status, 404)
+  assert.equal(cmsBackupRes.headers.get("cf-cache-status"), null)
+  assert.equal((await fetch(`${baseUrl}/api/v1/media/assets/55555555-5555-4555-8555-555555555999`)).status, 404)
+
+  // Phase 1 CMS Auth/RBAC inside actual workerd runtime (ES256 JWKS + session binding + cookies + CSRF + ownership)
+  const unauthMe = await fetch(`${baseUrl}/api/v1/auth/me`)
+  assert.equal(unauthMe.status, 401)
+
+  const badOriginLogin = await fetch(`${baseUrl}/api/v1/auth/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email: "guest@startupflash.in", password: "WorkerAuthPass!2026" })
+  })
+  assert.equal(badOriginLogin.status, 403)
+
+  const loginStart = Date.now()
+  const workerLogin = await fetch(`${baseUrl}/api/v1/auth/login`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Origin: "https://startupflash.in"
+    },
+    body: JSON.stringify({ email: "guest@startupflash.in", password: "WorkerAuthPass!2026" })
+  })
+  const workerLoginMs = Date.now() - loginStart
+  assert.equal(workerLogin.status, 200)
+  const setCookieList = typeof workerLogin.headers.getSetCookie === "function"
+    ? workerLogin.headers.getSetCookie()
+    : [workerLogin.headers.get("set-cookie") || ""].filter(Boolean)
+  const setCookie = setCookieList.join("; ")
+  assert.match(setCookie, /sf_access=/)
+  assert.match(setCookie, /sf_session=/)
+  assert.match(setCookie, /HttpOnly/i)
+  assert.match(setCookie, /SameSite=Lax/i)
+  const accessCookie = /(sf_access=[^;]+)/.exec(setCookie)[1]
+  const sessionCookie = /(sf_session=[^;]+)/.exec(setCookie)[1]
+  const workerCookiePair = `${accessCookie}; ${sessionCookie}`
+  const workerLoginData = await workerLogin.json()
+  assert.deepEqual(workerLoginData.data.user.roles, ["guest_author"])
+  assert.ok(workerLoginMs >= 0)
+
+  const [workerMe1, workerMe2] = await Promise.all([
+    fetch(`${baseUrl}/api/v1/auth/me`, { headers: { Cookie: workerCookiePair } }),
+    fetch(`${baseUrl}/api/v1/auth/me`, { headers: { Cookie: workerCookiePair } })
+  ])
+  assert.equal(workerMe1.status, 200)
+  assert.equal(workerMe2.status, 200)
+  const workerMeData = await workerMe1.json()
+  const workerMeData2 = await workerMe2.json()
+  assert.equal(workerMeData.data.csrfToken, workerLoginData.data.csrfToken)
+  assert.equal(workerMeData2.data.csrfToken, workerLoginData.data.csrfToken)
+
+  // Refresh endpoint succeeds in workerd and rotates sf_access while keeping CSRF stable
+  const refreshRes = await fetch(`${baseUrl}/api/v1/auth/refresh`, {
+    method: "POST",
+    headers: {
+      Origin: "https://startupflash.in",
+      Cookie: workerCookiePair,
+      "X-CSRF-Token": workerMeData.data.csrfToken
+    }
+  })
+  assert.equal(refreshRes.status, 200)
+  const refreshBody = await refreshRes.json()
+  assert.equal(refreshBody.data.csrfToken, workerLoginData.data.csrfToken)
+  const refreshedCookies = typeof refreshRes.headers.getSetCookie === "function"
+    ? refreshRes.headers.getSetCookie().join("; ")
+    : (refreshRes.headers.get("set-cookie") || "")
+  assert.match(refreshedCookies, /sf_access=/)
+
+  // Verify JWKS was cached across login + /me + /refresh (single fetch per boot), and unknown kid triggers safe 401
+  const authMetricsBeforeUnknownKid = await (await fetch(`${baseUrl}/__test/metrics`)).json()
+  assert.equal(authMetricsBeforeUnknownKid.jwksFetches, 1)
+
+  const unknownPair = await crypto.webcrypto.subtle.generateKey(
+    { name: "ECDSA", namedCurve: "P-256" },
+    true,
+    ["sign", "verify"]
+  )
+  const encJson = (obj) => Buffer.from(JSON.stringify(obj)).toString("base64url")
+  const nowSec = Math.floor(Date.now() / 1000)
+  const unknownKidInput = `${encJson({ alg: "ES256", typ: "JWT", kid: "deliberately-unknown-kid" })}.${encJson({
+    iss: "https://tjbsjybtpcbduwevgjlq.supabase.co/auth/v1",
+    aud: "authenticated",
+    sub: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    session_id: "33333333-3333-4333-8333-333333333333",
+    iat: nowSec,
+    exp: nowSec + 3600
+  })}`
+  const unknownKidSig = new Uint8Array(
+    await crypto.webcrypto.subtle.sign(
+      { name: "ECDSA", hash: "SHA-256" },
+      unknownPair.privateKey,
+      new TextEncoder().encode(unknownKidInput)
+    )
+  )
+  const unknownKidJwt = `${unknownKidInput}.${Buffer.from(unknownKidSig).toString("base64url")}`
+  const unknownKidRes = await fetch(`${baseUrl}/api/v1/cms/articles`, {
+    headers: { Cookie: `sf_access=${unknownKidJwt}; ${sessionCookie}` }
+  })
+  assert.equal(unknownKidRes.status, 401)
+  const authMetricsAfterUnknownKid = await (await fetch(`${baseUrl}/__test/metrics`)).json()
+  assert.ok(authMetricsAfterUnknownKid.jwksFetches === 1 || authMetricsAfterUnknownKid.jwksFetches === 2)
+
+  // Legitimate session still authenticates cleanly using cached JWKS without extra network fetches
+  const meAfterUnknownKid = await fetch(`${baseUrl}/api/v1/auth/me`, {
+    headers: { Cookie: workerCookiePair }
+  })
+  assert.equal(meAfterUnknownKid.status, 200)
+  const authMetricsAfterMe = await (await fetch(`${baseUrl}/__test/metrics`)).json()
+  assert.equal(authMetricsAfterMe.jwksFetches, authMetricsAfterUnknownKid.jwksFetches)
+
+  // Ownership check blocks guest_author from another author's article inside workerd
+  const otherArticle = await fetch(`${baseUrl}/api/v1/cms/articles/44444444-4444-4444-8444-444444444444`, {
+    headers: { Cookie: workerCookiePair }
+  })
+  assert.equal(otherArticle.status, 403)
+
+  // StartupFlash AI Copilot (authenticated CSRF-protected) + Contextual Recommendations inside workerd
+  const aiSlugRes = await fetch(`${baseUrl}/api/v1/cms/ai/slug`, {
+    method: "POST",
+    headers: {
+      Origin: "https://startupflash.in",
+      Cookie: workerCookiePair,
+      "X-CSRF-Token": workerMeData.data.csrfToken,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({
+      title: "Worker AI Origin Story",
+      mode: "ai"
+    })
+  })
+  assert.equal(aiSlugRes.status, 200)
+  const aiSlugBody = await aiSlugRes.json()
+  assert.equal(aiSlugBody.data.suggestedSlug, "worker-ai-origin-story-brief")
+
+  const relatedWorkerRes = await fetch(`${baseUrl}/api/v1/articles/worker-ai-origin-story/related?limit=3`)
+  assert.equal(relatedWorkerRes.status, 200)
+  const relatedWorkerBody = await relatedWorkerRes.json()
+  assert.equal(relatedWorkerBody.meta.strategy, "hybrid_semantic")
+  assert.equal(relatedWorkerBody.data.length, 3)
+  assert.equal(relatedWorkerBody.data[0].slug, "cloudflare-edge-ai-inference")
+
+  // CSRF check + logout revocation
+  const logoutNoCsrf = await fetch(`${baseUrl}/api/v1/auth/logout`, {
+    method: "POST",
+    headers: { Origin: "https://startupflash.in", Cookie: workerCookiePair }
+  })
+  assert.equal(logoutNoCsrf.status, 403)
+
+  const workerLogout = await fetch(`${baseUrl}/api/v1/auth/logout`, {
+    method: "POST",
+    headers: {
+      Origin: "https://startupflash.in",
+      Cookie: workerCookiePair,
+      "X-CSRF-Token": workerMeData.data.csrfToken
+    }
+  })
+  assert.equal(workerLogout.status, 200)
+  assert.equal((await fetch(`${baseUrl}/api/v1/auth/me`, {
+    headers: { Cookie: workerCookiePair }
+  })).status, 401)
 })

@@ -12,12 +12,30 @@ const express = require("express")
 const cors = require("cors")
 const axios = require("axios")
 const crypto = require("crypto")
-const { databasePool } = require("./config/database")
+const { databasePool, getDatabasePool } = require("./config/database")
+const { createAiRepository } = require("./repositories/ai.repository")
+const { createAuthRepository } = require("./repositories/auth.repository")
+const { createArticleRepository } = require("./repositories/article.repository")
+const { createCmsContentRepository } = require("./repositories/cms-content.repository")
+const { createAdminRouter } = require("./routes/admin.routes")
 const { createArticleRouter } = require("./routes/article.routes")
+const { createAuthRouter } = require("./routes/auth.routes")
 const { createCategoryRouter } = require("./routes/category.routes")
+const { createCmsAiRouter } = require("./routes/cms-ai.routes")
+const { createCmsRouter } = require("./routes/cms.routes")
 const { createMediaRouter } = require("./routes/media.routes")
 const { tigrisMediaService } = require("./services/tigris-media.service")
 const { createSitemapRouter } = require("./routes/sitemap.routes")
+const { createAiEditorialService } = require("./services/ai-editorial.service")
+const { createAiEmbeddingService } = require("./services/ai-embedding.service")
+const { createAiRecommendationService } = require("./services/ai-recommendation.service")
+const { createArticleService } = require("./services/article.service")
+const { createAuditLogger } = require("./services/audit-log.service")
+const { createAuthService } = require("./services/auth.service")
+const { createGeminiClient } = require("./services/gemini.client")
+const { createResendMailService } = require("./services/resend-mail.service")
+const { createSupabaseAuthClient } = require("./services/supabase-auth.client")
+const { createSupabaseJwtVerifier } = require("./services/supabase-jwt.service")
 
 const app = express()
 
@@ -26,6 +44,9 @@ const allowedOrigins = CORS_ORIGIN
   .split(",")
   .map((origin) => origin.trim())
   .filter(Boolean)
+const authAllowedOrigins = allowedOrigins.length > 0
+  ? allowedOrigins
+  : ["http://localhost:5173", "http://127.0.0.1:5173"]
 
 app.use(cors({
   origin: (origin, callback) => {
@@ -34,10 +55,94 @@ app.use(cors({
     }
 
     return callback(new Error("Not allowed by CORS"))
-  }
+  },
+  credentials: true,
+  methods: ["GET", "HEAD", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
+  allowedHeaders: [
+    "Content-Type",
+    "X-CSRF-Token",
+    "Range",
+    "If-None-Match",
+    "X-Media-Alt-Text",
+    "X-Media-Caption",
+    "X-Media-Width",
+    "X-Media-Height"
+  ]
 }))
+app.use("/api/v1/cms/articles", express.json({ limit: "512kb" }))
 app.use(express.json())
-app.use("/api/v1/articles", createArticleRouter())
+
+const serverDbQuery = (text, values) => getDatabasePool().query(text, values)
+const aiRepository = createAiRepository({ query: serverDbQuery })
+const articleRepository = createArticleRepository({ query: serverDbQuery })
+const articleService = createArticleService(articleRepository, { env: process.env })
+const authRepository = createAuthRepository({ getPool: getDatabasePool })
+const cmsContentRepository = createCmsContentRepository({ getPool: getDatabasePool })
+const auditLogger = createAuditLogger({ query: serverDbQuery })
+const geminiClient = createGeminiClient({ env: process.env })
+const aiEditorialService = createAiEditorialService({
+  geminiClient,
+  aiRepository,
+  cmsContentRepository,
+  env: process.env
+})
+const aiRecommendationService = createAiRecommendationService({
+  aiRepository,
+  geminiClient,
+  env: process.env
+})
+const aiEmbeddingService = createAiEmbeddingService({
+  geminiClient,
+  aiRepository,
+  onIndexed: () => aiRecommendationService.invalidateCache()
+})
+const supabaseClient = createSupabaseAuthClient({ env: process.env })
+const jwtVerifier = createSupabaseJwtVerifier({ env: process.env })
+const mailService = createResendMailService({ env: process.env })
+const authService = createAuthService({
+  authRepository,
+  supabaseClient,
+  jwtVerifier,
+  mailService,
+  auditLogger,
+  env: process.env
+})
+
+app.use("/api/v1/auth", createAuthRouter({
+  authService,
+  allowedOrigins: authAllowedOrigins,
+  env: process.env
+}))
+app.use("/api/v1/admin", createAdminRouter({
+  authService,
+  allowedOrigins: authAllowedOrigins,
+  env: process.env
+}))
+app.use("/api/v1/cms/ai", createCmsAiRouter({
+  authService,
+  aiEditorialService,
+  aiEmbeddingService,
+  aiRepository,
+  allowedOrigins: authAllowedOrigins,
+  env: process.env
+}))
+app.use("/api/v1/cms", createCmsRouter({
+  authService,
+  cmsContentRepository,
+  mediaService: tigrisMediaService,
+  onArticleLifecycleEvent: async ({ articleId, status }) => {
+    aiRecommendationService.invalidateCache()
+    await aiEmbeddingService.markPendingForArticle(articleId).catch(() => {})
+    if (status === "publish" && geminiClient.getConfig().isConfigured) {
+      Promise.resolve(aiEmbeddingService.indexArticle(articleId)).catch(() => {})
+    }
+  },
+  allowedOrigins: authAllowedOrigins,
+  env: process.env
+}))
+app.use("/api/v1/articles", createArticleRouter(articleService, console, {
+  recommendationService: aiRecommendationService
+}))
 app.use("/api/v1/categories", createCategoryRouter())
 app.use("/api/v1/media", createMediaRouter(tigrisMediaService))
 app.use("/api/v1/sitemap.xml", createSitemapRouter())

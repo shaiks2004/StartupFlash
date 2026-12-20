@@ -217,7 +217,7 @@ function mapFeaturedImage(image, env = process.env) {
     height: image.height,
     publicUrl: validPublicUrl(image.publicUrl, env),
     mediaUrl: typeof image.mediaUrl === "string"
-      && /^\/api\/v1\/media\/attachments\/[1-9]\d{0,18}$/.test(image.mediaUrl)
+      && /^\/api\/v1\/media\/(?:attachments\/[1-9]\d{0,18}|assets\/[0-9a-f-]{36})$/i.test(image.mediaUrl)
       ? image.mediaUrl
       : null,
     variants: mapImageVariants(image.variants)
@@ -368,5 +368,6 @@ module.exports = {
   createArticleService,
   mapArticleSummary,
   validPublicUrl,
-  validateSearch
+  validateSearch,
+  validateSlug
 }

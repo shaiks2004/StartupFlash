@@ -1,7 +1,7 @@
 
 import { env } from "cloudflare:workers";
 import { httpServerHandler } from "cloudflare:node";
-import { GetObjectCommand, HeadObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { FetchHttpHandler } from "@smithy/fetch-http-handler";
 
 import uploadManifest from "../migration/reports/tigris_upload_manifest.json";
@@ -43,6 +43,7 @@ const app = createWorkerApp({
     S3Client,
     HeadObjectCommand,
     GetObjectCommand,
+    PutObjectCommand,
     FetchHttpHandler
   }
 });

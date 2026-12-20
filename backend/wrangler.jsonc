@@ -5,6 +5,12 @@
   "compatibility_date": "2026-12-12",
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": false,
+  "routes": [
+    {
+      "pattern": "api.startupflash.in",
+      "custom_domain": true
+    }
+  ],
   "vars": {
     "CORS_ORIGIN": "https://startupflash.in",
     "TIGRIS_BUCKET_NAME": "startupflash-media",

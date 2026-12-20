@@ -22,8 +22,8 @@ import {
 import { getPageUrl, SITE_URL } from "../utils/site"
 import ProgressBar from "../components/ProgressBar"
 import LoadingSkeleton from "../components/LoadingSkeleton"
-import ArticleCard from "../components/ArticleCard"
 import AdBanner from "../components/AdBanner"
+import RelatedArticlesSection from "../components/RelatedArticlesSection"
 import ResponsiveImage from "../components/ResponsiveImage"
 import "../styles/pages/article.css"
 import "../styles/components/card-utilities.css"
@@ -136,8 +136,7 @@ function ArticlePage() {
       || getTrustedImageUrl(sanitized.hero?.src)
   const heroVariants = heroImage === heroMeta.src ? heroMeta.variants : []
   const robotsDirectives = post.seo?.robotsDirectives || []
-  const related = relatedPosts.filter((item) => item.id !== post.id).slice(0, 3)
-  const showRelated = related.length >= 3
+  const fallbackRelated = relatedPosts.filter((item) => item.id !== post.id).slice(0, 4)
   const jsonLd = {
     "@context": "https://schema.org",
     "@type": "NewsArticle",
@@ -316,32 +315,11 @@ function ArticlePage() {
         <span>StartupFlash Editorial</span>
       </div>
 
-      {showRelated && (
-        <section className="related-articles">
-          <div className="section-header">
-            <div>
-              <p>RELATED</p>
-              <h2>Related stories</h2>
-            </div>
-          </div>
-          <div className="feed-grid">
-            {related.map((item) => (
-              <ArticleCard key={item.id} post={item} />
-            ))}
-          </div>
-        </section>
-      )}
-      {!showRelated && (
-        <section className="related-articles">
-          <div className="section-header">
-            <div>
-              <p>RELATED</p>
-              <h2>Related stories</h2>
-            </div>
-          </div>
-          <p className="error-text">No related stories available yet.</p>
-        </section>
-      )}
+      <RelatedArticlesSection
+        slug={post.slug}
+        currentPostId={post.id}
+        fallbackPosts={fallbackRelated}
+      />
     </article>
   )
 }

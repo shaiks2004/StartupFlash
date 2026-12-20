@@ -4,7 +4,7 @@
   "description": "",
   "main": "server.js",
   "scripts": {
-    "test": "node --require ./tests/unit-preload.js --test ./tests/article-api.test.js ./tests/category-api.test.js ./tests/database-config.test.js ./tests/media-delivery.test.js ./tests/migration-importer.test.js ./tests/migration-integration.test.js ./tests/migration-parser.test.js ./tests/migration-transform.test.js ./tests/schema-foundation.test.js ./tests/submission-api.test.js ./tests/test-database-url.test.js ./tests/tigris-uploader.test.js",
+    "test": "node --require ./tests/unit-preload.js --test ./tests/ai-editorial-recommendations.test.js ./tests/article-api.test.js ./tests/auth-rbac.test.js ./tests/category-api.test.js ./tests/cms-phase2-api.test.js ./tests/database-config.test.js ./tests/media-delivery.test.js ./tests/migration-importer.test.js ./tests/migration-integration.test.js ./tests/migration-parser.test.js ./tests/migration-transform.test.js ./tests/schema-foundation.test.js ./tests/submission-api.test.js ./tests/supabase-auth-crypto.test.js ./tests/test-database-url.test.js ./tests/tigris-uploader.test.js",
     "test:integration": "node --test ./integration/article-api-readonly.js",
     "start": "node server.js",
     "dev:worker": "wrangler dev --config wrangler.jsonc",

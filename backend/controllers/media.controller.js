@@ -187,6 +187,9 @@ function createMediaController(service, logger = console) {
     byAttachmentId(req, res) {
       return sendImage(req, res, (variant) => service.resolveAttachment(req.params.attachmentId, variant))
     },
+    byAssetId(req, res) {
+      return sendImage(req, res, () => service.resolveCmsAsset(req.params.assetId))
+    },
     byRelativePath(req, res) {
       return sendImage(req, res, (variant) => service.resolvePath(req.query.path, variant))
     }

@@ -792,3 +792,69 @@ test("media-variants service generates WebP/AVIF derivatives without upscaling a
     ["240w.webp", "240w.avif", "320w.webp", "320w.avif"]
   )
 })
+
+test("resolveCmsAsset supports unified media/cms/uploads/ and legacy cms/uploads/ keys while blocking backups/traversal", async () => {
+  const unifiedId = "11111111-1111-4111-8111-111111111111"
+  const legacyId = "22222222-2222-4222-8222-222222222222"
+  const backupId = "33333333-3333-4333-8333-333333333333"
+  const traversalId = "44444444-4444-4444-8444-444444444444"
+
+  const service = createTigrisMediaService({
+    async findCmsAssetById(id) {
+      if (id === unifiedId) {
+        return {
+          id: unifiedId,
+          original_relative_path: "2026/12/photo.jpg",
+          storage_provider: "tigris",
+          storage_key: "media/cms/uploads/2026/12/photo.jpg",
+          mime_type: "image/jpeg",
+          file_size_bytes: "2048"
+        }
+      }
+      if (id === legacyId) {
+        return {
+          id: legacyId,
+          original_relative_path: "2026/12/hero.png",
+          storage_provider: "tigris",
+          storage_key: "cms/uploads/2026/12/hero.png",
+          mime_type: "image/png",
+          file_size_bytes: "4096"
+        }
+      }
+      if (id === backupId) {
+        return {
+          id: backupId,
+          original_relative_path: "2026/12/snap.png",
+          storage_provider: "tigris",
+          storage_key: "media/backups/cms/2026-12-20/snap.png",
+          mime_type: "image/png",
+          file_size_bytes: "1024"
+        }
+      }
+      if (id === traversalId) {
+        return {
+          id: traversalId,
+          original_relative_path: "../secret.png",
+          storage_provider: "tigris",
+          storage_key: "media/cms/uploads/../secret.png",
+          mime_type: "image/png",
+          file_size_bytes: "1024"
+        }
+      }
+      return null
+    }
+  }, { manifest: { uploaded: [] } })
+
+  const unified = await service.resolveCmsAsset(unifiedId)
+  assert.equal(unified.key, "media/cms/uploads/2026/12/photo.jpg")
+  assert.equal(unified.mimeType, "image/jpeg")
+
+  const legacy = await service.resolveCmsAsset(legacyId)
+  assert.equal(legacy.key, "cms/uploads/2026/12/hero.png")
+  assert.equal(legacy.mimeType, "image/png")
+
+  await assert.rejects(() => service.resolveCmsAsset("not-a-uuid"), /valid media asset ID/)
+  await assert.rejects(() => service.resolveCmsAsset(backupId), /Image not found/)
+  await assert.rejects(() => service.resolveCmsAsset(traversalId), /Image not found/)
+  await assert.rejects(() => service.resolveCmsAsset("99999999-9999-4999-8999-999999999999"), /Image not found/)
+})
