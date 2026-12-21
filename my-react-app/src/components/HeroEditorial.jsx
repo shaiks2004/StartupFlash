@@ -4,6 +4,7 @@ import { ArrowUpRight, Dot } from "lucide-react"
 import { formatDate } from "../utils/content"
 import {
   getAuthorName,
+  getCategorySlugs,
   getExcerpt,
   getFeaturedImageMeta,
   getPrimaryCategory,
@@ -22,6 +23,7 @@ function HeroEditorial({ hero, topStories = [] }) {
   const heroMeta = getFeaturedImageMeta(hero)
   const heroImage = heroImageFailed ? "" : heroMeta.src
   const heroCategory = getPrimaryCategory(hero)
+  const heroCategorySlug = getCategorySlugs(hero)[0]
   const heroReadTime = getReadTime(hero.contentHtml || hero.excerpt || "")
 
   return (
@@ -48,10 +50,20 @@ function HeroEditorial({ hero, topStories = [] }) {
 
         <div className="editorial-content">
           <div className="editorial-tags">
-            <span>{heroCategory}</span>
+            {heroCategorySlug ? (
+              <Link to={`/category/${encodeURIComponent(heroCategorySlug)}`}>
+                {heroCategory}
+              </Link>
+            ) : (
+              <span>{heroCategory}</span>
+            )}
             <span>Latest</span>
           </div>
-          <h1>{hero.title || "Untitled story"}</h1>
+          <h1>
+            <Link to={`/article/${hero.slug}`}>
+              {hero.title || "Untitled story"}
+            </Link>
+          </h1>
           <p>{getExcerpt(hero) || "A curated analysis from StartupFlash."}</p>
           <div className="editorial-meta">
             <strong>{getAuthorName(hero)}</strong>
@@ -65,7 +77,9 @@ function HeroEditorial({ hero, topStories = [] }) {
       <div className="top-stories">
         <div className="top-stories-header">
           <h3>Top Stories</h3>
-          <Link to="/" className="section-link">All <ArrowUpRight size={14} aria-hidden="true" /></Link>
+          <a href="#editorial-feed" className="section-link">
+            All <ArrowUpRight size={14} aria-hidden="true" />
+          </a>
         </div>
 
         {topStories.map((story, index) => (

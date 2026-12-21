@@ -6,19 +6,14 @@ const PAGE_CONCURRENCY = 8
 
 const STATIC_PATHS = [
   "/",
-  "/flash-view",
-  "/metrics",
-  "/funding",
-  "/founders",
-  "/companies",
-  "/library",
-  "/search",
+  "/category/funding",
+  "/category/founders",
+  "/category/companies",
   "/get-featured",
   "/about-us",
   "/contact",
   "/advertise",
   "/privacy",
-  "/cookies",
   "/editorial-policy",
   "/disclaimer",
   "/terms"

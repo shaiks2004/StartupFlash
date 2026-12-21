@@ -17,7 +17,11 @@ function CategorySection({ title, slug }) {
           <p>SECTION</p>
           <h2>{title}</h2>
         </div>
-        <Link to={`/${slug}`} className="section-link">
+        <Link
+          to={`/category/${encodeURIComponent(slug)}`}
+          className="section-link"
+          aria-label={`View all ${title} stories`}
+        >
           View all <ArrowUpRight size={14} aria-hidden="true" />
         </Link>
       </div>

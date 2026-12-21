@@ -4,7 +4,7 @@ import LoadingSkeleton from "./LoadingSkeleton"
 
 function TheFeed({ posts = [], loading, error, hasMore, onLoadMore }) {
   return (
-    <section className="feed-section">
+    <section className="feed-section" id="editorial-feed">
       <div className="feed-header">
         <div>
           <p>EDITORIAL FEED</p>

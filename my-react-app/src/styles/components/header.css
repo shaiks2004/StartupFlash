@@ -45,7 +45,9 @@
 
 .desktop-nav {
   display: flex;
-  gap: 18px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 18px;
   font-size: 12px;
   letter-spacing: 0.05em;
   font-weight: 600;
@@ -55,6 +57,7 @@
 .desktop-nav a {
   position: relative;
   padding: 4px 0;
+  white-space: nowrap;
   transition: opacity 0.2s ease, color 0.2s ease;
 }
 

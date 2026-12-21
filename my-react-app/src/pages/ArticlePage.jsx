@@ -175,9 +175,10 @@ function ArticlePage() {
         <meta property="og:title" content={openGraphTitle} />
         <meta property="og:description" content={openGraphDescription} />
         {heroImage && <meta property="og:image" content={heroImage} />}
-        {robotsDirectives.length > 0 && (
-          <meta name="robots" content={robotsDirectives.join(", ")} />
-        )}
+        <meta
+          name="robots"
+          content={robotsDirectives.length > 0 ? robotsDirectives.join(", ") : "index, follow"}
+        />
         {canonical && <meta property="og:url" content={canonical} />}
         <meta name="twitter:card" content="summary_large_image" />
         <meta name="twitter:title" content={articleTitle} />
@@ -202,9 +203,26 @@ function ArticlePage() {
       <ProgressBar />
 
       <header className="article-hero">
-        <Link to="/" className="back-link">
-          <ArrowLeft size={14} aria-hidden="true" /> Back to home
-        </Link>
+        <div className="article-breadcrumbs">
+          <Link to="/" className="back-link">
+            <ArrowLeft size={14} aria-hidden="true" /> Back to home
+          </Link>
+          {Array.isArray(post.categories) && post.categories.length > 0 && (
+            <nav className="article-categories" aria-label="Article categories">
+              {post.categories
+                .filter((category) => category?.slug && category?.name)
+                .map((category) => (
+                  <Link
+                    key={category.id || category.slug}
+                    to={`/category/${encodeURIComponent(category.slug)}`}
+                    className="article-category-link"
+                  >
+                    {category.name}
+                  </Link>
+                ))}
+            </nav>
+          )}
+        </div>
         <h1>{post.title || "Untitled story"}</h1>
         <div className="article-meta">
           <span>{getAuthorName(post)}</span>
@@ -312,7 +330,13 @@ function ArticlePage() {
           <p>Written by</p>
           <h4>{getAuthorName(post)}</h4>
         </div>
-        <span>StartupFlash Editorial</span>
+        <div className="article-author-links">
+          <span>StartupFlash Editorial</span>
+          <nav aria-label="Editorial standards">
+            <Link to="/editorial-policy">Editorial Policy</Link>
+            <Link to="/about-us">About Us</Link>
+          </nav>
+        </div>
       </div>
 
       <RelatedArticlesSection

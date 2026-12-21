@@ -1,7 +1,11 @@
+import { getRedirectTarget, getRouteSeoMeta } from '../src/utils/seo.js'
+
 const DEFAULT_API_ORIGIN = 'https://api.startupflash.in'
 const CANONICAL_ORIGIN = 'https://startupflash.in'
 const SITEMAP_CACHE_CONTROL = 'public, max-age=300, s-maxage=300, stale-while-revalidate=600'
 const ARTICLE_CACHE_CONTROL = 'public, max-age=60, s-maxage=300, stale-while-revalidate=600'
+const PAGE_CACHE_CONTROL = 'public, max-age=60, s-maxage=300, stale-while-revalidate=600'
+const STATIC_ASSET_EXT_RE = /\.(?:png|jpe?g|webp|gif|svg|ico|css|m?js|map|txt|xml|json|woff2?|ttf|eot|php)$/i
 
 function getApiOrigin(value) {
   const parsed = new URL(value || DEFAULT_API_ORIGIN)
@@ -24,6 +28,13 @@ function escapeHtml(value) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;')
+}
+
+function escapeJsonLd(value) {
+  return JSON.stringify(value)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
 }
 
 function hasInvalidSlugCharacter(slug) {
@@ -109,12 +120,9 @@ function transformArticleHtml(response, article, slug, apiOrigin, HTMLRewriterIm
   const directives = Array.isArray(article.seo?.robotsDirectives)
     ? article.seo.robotsDirectives.filter((item) => typeof item === 'string')
     : []
-  const jsonLd = JSON.stringify(articleJsonLd(article, canonical, imageUrl))
-    .replace(/</g, '\\u003c')
-    .replace(/>/g, '\\u003e')
-    .replace(/&/g, '\\u0026')
+  const jsonLd = escapeJsonLd(articleJsonLd(article, canonical, imageUrl))
 
-  let rewriter = new HTMLRewriterImpl()
+  const rewriter = new HTMLRewriterImpl()
     .on('title', {
       element(element) {
         element.setInnerContent(title)
@@ -204,6 +212,81 @@ function transformArticleHtml(response, article, slug, apiOrigin, HTMLRewriterIm
   })
 }
 
+function transformPageHtml(response, seo, HTMLRewriterImpl) {
+  let rewriter = new HTMLRewriterImpl()
+    .on('title', {
+      element(element) {
+        element.setInnerContent(seo.title)
+      }
+    })
+    .on('meta[name="description"]', {
+      element(element) {
+        element.setAttribute('content', seo.description)
+      }
+    })
+    .on('meta[name="robots"]', {
+      element(element) {
+        element.setAttribute('content', seo.robots)
+      }
+    })
+    .on('link[rel="canonical"]', {
+      element(element) {
+        if (seo.canonicalUrl) element.setAttribute('href', seo.canonicalUrl)
+        else element.remove()
+      }
+    })
+    .on('meta[property="og:type"]', {
+      element(element) {
+        element.setAttribute('content', seo.ogType || 'website')
+      }
+    })
+    .on('meta[property="og:title"]', {
+      element(element) {
+        element.setAttribute('content', seo.title)
+      }
+    })
+    .on('meta[property="og:description"]', {
+      element(element) {
+        element.setAttribute('content', seo.description)
+      }
+    })
+    .on('meta[property="og:url"]', {
+      element(element) {
+        if (seo.canonicalUrl) element.setAttribute('content', seo.canonicalUrl)
+        else element.remove()
+      }
+    })
+    .on('meta[name="twitter:title"]', {
+      element(element) {
+        element.setAttribute('content', seo.title)
+      }
+    })
+    .on('meta[name="twitter:description"]', {
+      element(element) {
+        element.setAttribute('content', seo.description)
+      }
+    })
+
+  if (Array.isArray(seo.jsonLd) && seo.jsonLd.length > 0) {
+    const jsonLd = escapeJsonLd(seo.jsonLd)
+    rewriter = rewriter.on('head', {
+      element(element) {
+        element.append(`<script type="application/ld+json">${jsonLd}</script>`, { html: true })
+      }
+    })
+  }
+
+  const transformed = rewriter.transform(response)
+  const headers = new Headers(transformed.headers)
+  headers.set('Cache-Control', seo.isIndexable ? PAGE_CACHE_CONTROL : 'no-store')
+  headers.delete('Content-Length')
+  return new Response(transformed.body, {
+    status: seo.status === 404 ? 404 : response.status,
+    statusText: seo.status === 404 ? 'Not Found' : response.statusText,
+    headers
+  })
+}
+
 function createFrontendWorker({
   fetchImpl = fetch,
   HTMLRewriterImpl = globalThis.HTMLRewriter
@@ -241,7 +324,21 @@ function createFrontendWorker({
         }
       }
 
-      const articleMatch = /^\/article\/([^/]+)$/.exec(url.pathname)
+      if ((request.method === 'GET' || request.method === 'HEAD')
+        && !STATIC_ASSET_EXT_RE.test(url.pathname)) {
+        const redirectTarget = getRedirectTarget(url.pathname)
+        if (redirectTarget) {
+          return new Response(null, {
+            status: 301,
+            headers: {
+              Location: new URL(redirectTarget, url.origin).href,
+              'Cache-Control': 'public, max-age=3600'
+            }
+          })
+        }
+      }
+
+      const articleMatch = /^\/article\/([^/]+)\/?$/.exec(url.pathname)
       if (articleMatch && request.method === 'GET'
         && request.headers.get('accept')?.includes('text/html')) {
         const assetResponse = await env.ASSETS.fetch(request)
@@ -249,7 +346,9 @@ function createFrontendWorker({
           const apiOrigin = getApiOrigin(env.API_ORIGIN)
           const slug = decodeURIComponent(articleMatch[1])
           if (!slug || slug === '.' || slug === '..' || hasInvalidSlugCharacter(slug)) {
-            return assetResponse
+            return typeof HTMLRewriterImpl === 'function'
+              ? transformPageHtml(assetResponse, getRouteSeoMeta('/404'), HTMLRewriterImpl)
+              : new Response(assetResponse.body, { status: 404, headers: assetResponse.headers })
           }
           const apiUrl = new URL(`/api/v1/articles/${encodeURIComponent(slug)}`, apiOrigin)
           const upstream = await fetchImpl(apiUrl, {
@@ -257,10 +356,9 @@ function createFrontendWorker({
             signal: AbortSignal.timeout(8000)
           })
           if (upstream.status === 404) {
-            return new Response(assetResponse.body, {
-              status: 404,
-              headers: assetResponse.headers
-            })
+            return typeof HTMLRewriterImpl === 'function'
+              ? transformPageHtml(assetResponse, getRouteSeoMeta('/404'), HTMLRewriterImpl)
+              : new Response(assetResponse.body, { status: 404, headers: assetResponse.headers })
           }
           if (!upstream.ok) throw new Error('Article API request failed')
           const payload = await upstream.json()
@@ -286,6 +384,17 @@ function createFrontendWorker({
             }
           })
         }
+      }
+
+      if (request.method === 'GET'
+        && !STATIC_ASSET_EXT_RE.test(url.pathname)
+        && request.headers.get('accept')?.includes('text/html')) {
+        const assetResponse = await env.ASSETS.fetch(request)
+        if (typeof HTMLRewriterImpl !== 'function') {
+          return assetResponse
+        }
+        const seo = getRouteSeoMeta(url.pathname)
+        return transformPageHtml(assetResponse, seo, HTMLRewriterImpl)
       }
 
       return env.ASSETS.fetch(request)

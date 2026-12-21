@@ -1,5 +1,6 @@
 import { Helmet } from "react-helmet-async"
 import { ArrowUpRight, BadgeCheck, Mail, Megaphone, Target } from "lucide-react"
+import { DEFAULT_SOCIAL_IMAGE, getRouteSeoMeta } from "../utils/seo"
 import "../styles/pages/advertise.css"
 
 const opportunities = [
@@ -21,14 +22,22 @@ const opportunities = [
 ]
 
 function Advertise() {
+  const seo = getRouteSeoMeta("/advertise")
+
   return (
     <section className="advertise-page">
       <Helmet>
-        <title>Advertise With Us | StartupFlash</title>
-        <meta
-          name="description"
-          content="Explore sponsored coverage, newsletter partnerships, and custom campaigns with StartupFlash."
-        />
+        <title>{seo.title}</title>
+        <meta name="description" content={seo.description} />
+        <meta name="robots" content={seo.robots} />
+        <link rel="canonical" href={seo.canonicalUrl} />
+        <meta property="og:type" content={seo.ogType} />
+        <meta property="og:title" content={seo.title} />
+        <meta property="og:description" content={seo.description} />
+        <meta property="og:url" content={seo.canonicalUrl} />
+        <meta property="og:image" content={DEFAULT_SOCIAL_IMAGE} />
+        <meta name="twitter:title" content={seo.title} />
+        <meta name="twitter:description" content={seo.description} />
       </Helmet>
 
       <div className="advertise-page__inner">

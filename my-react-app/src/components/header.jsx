@@ -5,15 +5,23 @@ import { useAuth } from "../hooks/useAuth"
 import { useCategories } from "../hooks/useCategories"
 import "../styles/components/header.css"
 
+const FALLBACK_NAV_CATEGORIES = [
+  { name: "Funding", slug: "funding" },
+  { name: "Founders", slug: "founders" },
+  { name: "Companies", slug: "companies" }
+]
+
 function Header({ onSearchOpen }) {
   const { categories } = useCategories()
   const { user, hasAnyPermission, hasRole, logout } = useAuth()
+  const activeCategories = categories.length > 0 ? categories : FALLBACK_NAV_CATEGORIES
   const navItems = [
     { label: "Home", to: "/" },
-    ...categories.map((category) => ({
+    ...activeCategories.map((category) => ({
       label: category.name,
       to: `/category/${encodeURIComponent(category.slug)}`
-    }))
+    })),
+    { label: "About", to: "/about-us" }
   ]
   const [scrolled, setScrolled] = useState(false)
   const [mobileMenu, setMobileMenu] = useState(false)
@@ -127,9 +135,9 @@ function Header({ onSearchOpen }) {
           >
             <Search size={16} aria-hidden="true" />
           </button>
-          <a className="subscribe-btn" href="#newsletter">
+          <NavLink className="subscribe-btn" to="/#newsletter">
             Subscribe
-          </a>
+          </NavLink>
           {user && (
             <div className="header-account-links">
               <NavLink
@@ -202,12 +210,24 @@ function Header({ onSearchOpen }) {
               >
                 Search
               </button>
-              <a className="mobile-nav-link" href="#newsletter">
+              <NavLink
+                className="mobile-nav-link"
+                to="/contact"
+                onClick={() => setMobileMenu(false)}
+              >
+                Contact
+              </NavLink>
+              <NavLink
+                className="mobile-nav-link"
+                to="/#newsletter"
+                onClick={() => setMobileMenu(false)}
+              >
                 Subscribe
-              </a>
+              </NavLink>
               <NavLink
                 className="featured-btn featured-btn-mobile"
                 to="/get-featured"
+                onClick={() => setMobileMenu(false)}
               >
                 Get Featured 🚀
               </NavLink>

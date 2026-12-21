@@ -7,6 +7,7 @@ export default function NotFound() {
     <section className="not-found">
       <Helmet>
         <title>404 | StartupFlash</title>
+        <meta name="robots" content="noindex, nofollow" />
       </Helmet>
 
       <div className="scene">

@@ -79,7 +79,8 @@
   transition: color var(--transition-fast), padding-left var(--transition-fast);
 }
 
-.policies-page__index a:hover {
+.policies-page__index a:hover,
+.policies-page__index a.active {
   padding-left: 4px;
   color: var(--accent);
 }

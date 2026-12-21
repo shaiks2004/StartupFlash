@@ -1,4 +1,5 @@
 import { useState } from "react"
+import { Link } from "react-router-dom"
 import { subscribeToNewsletter } from "../services/api"
 import "../styles/components/newsletter.css"
 
@@ -68,7 +69,7 @@ function Newsletter() {
             required
           />
           <span>
-            I approve the <a href="/terms#terms">Terms &amp; Conditions</a>
+            I approve the <Link to="/terms">Terms &amp; Conditions</Link>
           </span>
         </label>
         <button type="submit" disabled={loading}>

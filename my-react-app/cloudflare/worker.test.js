@@ -192,3 +192,85 @@ test('article document receives escaped SEO metadata and does not invent an imag
     /\\u003cscript\\u003e/
   )
 })
+
+test('redirects duplicate legacy alias routes to canonical URLs with HTTP 301', async () => {
+  const worker = createFrontendWorker({
+    HTMLRewriterImpl: MockHTMLRewriter
+  })
+  const cases = [
+    ['https://startupflash.in/aboutus', 'https://startupflash.in/about-us'],
+    ['https://startupflash.in/about/', 'https://startupflash.in/about-us'],
+    ['https://startupflash.in/cookies', 'https://startupflash.in/privacy'],
+    ['https://startupflash.in/founders', 'https://startupflash.in/category/founders'],
+    ['https://startupflash.in/funding', 'https://startupflash.in/category/funding']
+  ]
+
+  for (const [source, expectedLocation] of cases) {
+    const response = await worker.fetch(
+      new Request(source, { headers: { Accept: 'text/html' } }),
+      {
+        API_ORIGIN: 'https://api.startupflash.in',
+        ASSETS: { fetch: async () => assert.fail(`Redirect route ${source} must not fetch assets`) }
+      }
+    )
+    assert.equal(response.status, 301)
+    assert.equal(response.headers.get('location'), expectedLocation)
+  }
+})
+
+test('public, category, private, and 404 HTML routes receive exact Worker SEO metadata and status codes', async () => {
+  const worker = createFrontendWorker({
+    HTMLRewriterImpl: MockHTMLRewriter
+  })
+  const htmlAssets = {
+    fetch: async () => new Response('<html><head><title></title></head><body></body></html>', {
+      headers: { 'Content-Type': 'text/html; charset=utf-8' }
+    })
+  }
+
+  const publicRoutes = [
+    ['/', 'StartupFlash | Startup News & Funding Intelligence', 'https://startupflash.in/'],
+    ['/about-us', 'About Us | StartupFlash', 'https://startupflash.in/about-us'],
+    ['/contact', 'Contact Us | StartupFlash', 'https://startupflash.in/contact'],
+    ['/editorial-policy', 'Editorial Policy | StartupFlash', 'https://startupflash.in/editorial-policy'],
+    ['/privacy', 'Privacy Policy | StartupFlash', 'https://startupflash.in/privacy'],
+    ['/disclaimer', 'Disclaimer | StartupFlash', 'https://startupflash.in/disclaimer'],
+    ['/terms', 'Terms & Conditions | StartupFlash', 'https://startupflash.in/terms'],
+    ['/category/founders', 'Founders | StartupFlash', 'https://startupflash.in/category/founders'],
+    ['/category/funding', 'Funding | StartupFlash', 'https://startupflash.in/category/funding']
+  ]
+
+  for (const [path, expectedTitle, expectedCanonical] of publicRoutes) {
+    const response = await worker.fetch(
+      new Request(`https://startupflash.in${path}`, { headers: { Accept: 'text/html' } }),
+      { API_ORIGIN: 'https://api.startupflash.in', ASSETS: htmlAssets }
+    )
+    assert.equal(response.status, 200)
+    const ops = MockHTMLRewriter.operations
+    assert.equal(ops.find((item) => item.selector === 'title').innerContent, expectedTitle)
+    assert.equal(ops.find((item) => item.selector === 'meta[name="robots"]').attributes.content, 'index, follow')
+    assert.equal(ops.find((item) => item.selector === 'link[rel="canonical"]').attributes.href, expectedCanonical)
+    assert.ok(ops.find((item) => item.selector === 'meta[name="description"]').attributes.content.length > 20)
+  }
+
+  // Private / auth / search routes get noindex
+  for (const privatePath of ['/login', '/accept-invitation', '/admin', '/workspace', '/search']) {
+    const response = await worker.fetch(
+      new Request(`https://startupflash.in${privatePath}`, { headers: { Accept: 'text/html' } }),
+      { API_ORIGIN: 'https://api.startupflash.in', ASSETS: htmlAssets }
+    )
+    assert.equal(response.status, 200)
+    const ops = MockHTMLRewriter.operations
+    assert.match(ops.find((item) => item.selector === 'meta[name="robots"]').attributes.content, /noindex/)
+  }
+
+  // Unmatched unknown route gets 404 + noindex + canonical removal
+  const notFoundRes = await worker.fetch(
+    new Request('https://startupflash.in/this-page-does-not-exist', { headers: { Accept: 'text/html' } }),
+    { API_ORIGIN: 'https://api.startupflash.in', ASSETS: htmlAssets }
+  )
+  assert.equal(notFoundRes.status, 404)
+  const ops404 = MockHTMLRewriter.operations
+  assert.equal(ops404.find((item) => item.selector === 'meta[name="robots"]').attributes.content, 'noindex, nofollow')
+  assert.equal(ops404.find((item) => item.selector === 'link[rel="canonical"]').removed, true)
+})

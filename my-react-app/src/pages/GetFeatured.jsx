@@ -1,5 +1,8 @@
 import { useState } from "react"
+import { Helmet } from "react-helmet-async"
+import { Link } from "react-router-dom"
 import { submitFeaturedSubmission } from "../services/api"
+import { DEFAULT_SOCIAL_IMAGE, getRouteSeoMeta } from "../utils/seo"
 import "../styles/pages/get-featured.css"
 
 const CATEGORY_OPTIONS = [
@@ -67,8 +70,24 @@ function GetFeatured() {
     }
   }
 
+  const seo = getRouteSeoMeta("/get-featured")
+
   return (
     <section className="featured-form-page">
+      <Helmet>
+        <title>{seo.title}</title>
+        <meta name="description" content={seo.description} />
+        <meta name="robots" content={seo.robots} />
+        <link rel="canonical" href={seo.canonicalUrl} />
+        <meta property="og:type" content={seo.ogType} />
+        <meta property="og:title" content={seo.title} />
+        <meta property="og:description" content={seo.description} />
+        <meta property="og:url" content={seo.canonicalUrl} />
+        <meta property="og:image" content={DEFAULT_SOCIAL_IMAGE} />
+        <meta name="twitter:title" content={seo.title} />
+        <meta name="twitter:description" content={seo.description} />
+      </Helmet>
+
       <div className="featured-form-container">
         <h1>Get Featured on StartupFlash 🚀</h1>
 
@@ -175,7 +194,7 @@ function GetFeatured() {
               required
             />
             <span>
-              I approve the <a href="/terms#terms">Terms &amp; Conditions</a>
+              I approve the <Link to="/terms">Terms &amp; Conditions</Link>
             </span>
           </label>
 

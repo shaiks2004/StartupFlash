@@ -2,6 +2,7 @@ import { useMemo } from "react"
 import { useLocation } from "react-router-dom"
 import { Helmet } from "react-helmet-async"
 import { useSearch } from "../hooks/useSearch"
+import { getRouteSeoMeta } from "../utils/seo"
 import ArticleCard from "../components/ArticleCard"
 import LoadingSkeleton from "../components/LoadingSkeleton"
 import "../styles/pages/search.css"
@@ -16,12 +17,15 @@ function SearchPage() {
   const query = useQuery()
   const term = query.get("q") || ""
   const { results, loading, error, hasMore, loadMore } = useSearch(term, { limit: 12 })
+  const seo = getRouteSeoMeta("/search")
 
   return (
     <section className="search-page">
       <Helmet>
-        <title>Search | StartupFlash</title>
-        <meta name="description" content="Search StartupFlash articles." />
+        <title>{term ? `Search: ${term} | StartupFlash` : seo.title}</title>
+        <meta name="description" content={seo.description} />
+        <meta name="robots" content={seo.robots} />
+        <link rel="canonical" href={seo.canonicalUrl} />
       </Helmet>
 
       <div className="page-header">

@@ -2,8 +2,15 @@ import { Link } from "react-router-dom"
 import { useCategories } from "../hooks/useCategories"
 import "../styles/components/footer.css"
 
+const FALLBACK_SECTIONS = [
+  { name: "Funding", slug: "funding" },
+  { name: "Founders", slug: "founders" },
+  { name: "Companies", slug: "companies" }
+]
+
 function Footer() {
   const { categories } = useCategories()
+  const sections = categories.length > 0 ? categories : FALLBACK_SECTIONS
 
   return (
     <footer className="footer">
@@ -19,7 +26,7 @@ function Footer() {
         <div className="footer-links">
           <div>
             <h4>Sections</h4>
-            {categories.map((category) => (
+            {sections.map((category) => (
               <Link
                 key={category.id || category.slug}
                 to={`/category/${encodeURIComponent(category.slug)}`}
@@ -31,23 +38,24 @@ function Footer() {
 
           <div>
             <h4>Company</h4>
-            <Link to="/about-us">About</Link>
+            <Link to="/about-us">About Us</Link>
             <Link to="/contact">Contact</Link>
+            <Link to="/editorial-policy">Editorial Policy</Link>
             <Link to="/advertise">Advertise</Link>
             <Link to="/get-featured">Get Featured</Link>
           </div>
 
           <div>
             <h4>Social</h4>
-            <Link to="https://twitter.com/startup_flash" target="_blank" rel="noopener noreferrer">
+            <a href="https://twitter.com/startup_flash" target="_blank" rel="noopener noreferrer">
               Twitter
-            </Link>
-            <Link to="https://www.linkedin.com/company/startupflash" target="_blank" rel="noopener noreferrer">
+            </a>
+            <a href="https://www.linkedin.com/company/startupflash" target="_blank" rel="noopener noreferrer">
               LinkedIn
-            </Link>
-            <Link to="https://www.instagram.com/startup_flash/?hl=en" target="_blank" rel="noopener noreferrer">
+            </a>
+            <a href="https://www.instagram.com/startup_flash/?hl=en" target="_blank" rel="noopener noreferrer">
               Instagram
-            </Link>
+            </a>
           </div>
         </div>
       </div>
@@ -55,8 +63,9 @@ function Footer() {
       <div className="footer-bottom">
         <p>© 2026 StartupFlash. All rights reserved.</p>
         <div>
-          <Link to="/privacy#privacy-policy">Privacy Policy</Link>
-          <Link to="/terms#terms">Terms / Disclaimer</Link>
+          <Link to="/privacy">Privacy Policy</Link>
+          <Link to="/disclaimer">Disclaimer</Link>
+          <Link to="/terms">Terms &amp; Conditions</Link>
         </div>
       </div>
     </footer>

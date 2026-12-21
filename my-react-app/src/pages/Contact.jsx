@@ -1,6 +1,7 @@
 import { Helmet } from "react-helmet-async"
 import { Link } from "react-router-dom"
 import { ArrowUpRight, Mail, MessageCircle, Send } from "lucide-react"
+import { DEFAULT_SOCIAL_IMAGE, getRouteSeoMeta } from "../utils/seo"
 import "../styles/pages/contact.css"
 
 const contactOptions = [
@@ -22,20 +23,28 @@ const contactOptions = [
 ]
 
 function Contact() {
+  const seo = getRouteSeoMeta("/contact")
+
   return (
     <section className="contact-page">
       <Helmet>
-        <title>Contact Us | StartupFlash</title>
-        <meta
-          name="description"
-          content="Contact StartupFlash with a news tip, editorial question, partnership idea, or feedback."
-        />
+        <title>{seo.title}</title>
+        <meta name="description" content={seo.description} />
+        <meta name="robots" content={seo.robots} />
+        <link rel="canonical" href={seo.canonicalUrl} />
+        <meta property="og:type" content={seo.ogType} />
+        <meta property="og:title" content={seo.title} />
+        <meta property="og:description" content={seo.description} />
+        <meta property="og:url" content={seo.canonicalUrl} />
+        <meta property="og:image" content={DEFAULT_SOCIAL_IMAGE} />
+        <meta name="twitter:title" content={seo.title} />
+        <meta name="twitter:description" content={seo.description} />
       </Helmet>
 
       <div className="contact-page__inner">
         <header className="contact-page__hero">
-          <p className="contact-page__eyebrow">Contact StartupFlash</p>
-          <h1>Let&apos;s start a useful conversation.</h1>
+          <p className="contact-page__eyebrow">Newsroom &amp; Inquiries</p>
+          <h1>Contact StartupFlash</h1>
           <p>
             Whether you have a story to share, a question about our coverage,
             or an idea for working together, our inbox is open.

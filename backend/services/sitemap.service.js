@@ -1,6 +1,17 @@
 const { createDatabaseQuery } = require("../repositories/database.repository")
 
 const CANONICAL_ORIGIN = "https://startupflash.in"
+const PUBLIC_STATIC_PATHS = [
+  "/",
+  "/about-us",
+  "/contact",
+  "/editorial-policy",
+  "/privacy",
+  "/disclaimer",
+  "/terms",
+  "/advertise",
+  "/get-featured"
+]
 const SITEMAP_SQL = `
 SELECT slug, published_at, modified_at
 FROM articles
@@ -39,17 +50,29 @@ function createSitemapService(options = {}) {
         query(SITEMAP_SQL),
         query(CATEGORY_SITEMAP_SQL)
       ])
-      const urls = [
-        { loc: `${CANONICAL_ORIGIN}/`, lastmod: null },
-        ...categories.rows.map((category) => ({
-          loc: `${CANONICAL_ORIGIN}/category/${encodeURIComponent(category.slug)}`,
-          lastmod: category.modified_at
-        })),
-        ...articles.rows.map((article) => ({
-          loc: `${CANONICAL_ORIGIN}/article/${encodeURIComponent(article.slug)}`,
-          lastmod: article.modified_at || article.published_at
-        }))
-      ]
+      const urls = []
+      const seen = new Set()
+      const pushUrl = (loc, lastmod = null) => {
+        if (seen.has(loc)) return
+        seen.add(loc)
+        urls.push({ loc, lastmod })
+      }
+
+      for (const path of PUBLIC_STATIC_PATHS) {
+        pushUrl(`${CANONICAL_ORIGIN}${path}`, null)
+      }
+      for (const category of categories.rows) {
+        pushUrl(
+          `${CANONICAL_ORIGIN}/category/${encodeURIComponent(category.slug)}`,
+          category.modified_at
+        )
+      }
+      for (const article of articles.rows) {
+        pushUrl(
+          `${CANONICAL_ORIGIN}/article/${encodeURIComponent(article.slug)}`,
+          article.modified_at || article.published_at
+        )
+      }
       const entries = urls.map(({ loc, lastmod }) =>
         `  <url><loc>${xmlEscape(loc)}</loc>${lastmod ? `<lastmod>${new Date(lastmod).toISOString()}</lastmod>` : ""}</url>`
       ).join("\n")
@@ -63,6 +86,7 @@ const sitemapService = createSitemapService()
 module.exports = {
   CANONICAL_ORIGIN,
   CATEGORY_SITEMAP_SQL,
+  PUBLIC_STATIC_PATHS,
   SITEMAP_SQL,
   createSitemapService,
   sitemapService,

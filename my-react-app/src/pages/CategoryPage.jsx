@@ -4,6 +4,7 @@ import { useMemo } from "react"
 import { ArrowUpRight } from "lucide-react"
 import { useCategories } from "../hooks/useCategories"
 import { usePosts } from "../hooks/usePosts"
+import { DEFAULT_SOCIAL_IMAGE, formatCategoryLabel, getCategorySeoMeta } from "../utils/seo"
 import ArticleCard from "../components/ArticleCard"
 import LoadingSkeleton from "../components/LoadingSkeleton"
 import AdBanner from "../components/AdBanner"
@@ -12,21 +13,11 @@ import "../styles/components/card-utilities.css"
 import "../styles/components/ad-utilities.css"
 import "../styles/components/ad-banner-slot.css"
 
-const CATEGORY_LABELS = {
-  funding: "Funding",
-  founders: "Founders",
-  "startup-stories": "Startup Stories",
-  companies: "Companies",
-  ai: "AI",
-  insights: "Insights",
-  "flash-view": "Flash View"
-}
-
 function CategoryPage() {
   const location = useLocation()
   const { categorySlug } = useParams()
   const slug = categorySlug || location.pathname.replace(/^\/|\/$/g, "")
-  const { categories, loading: categoriesLoading } = useCategories()
+  const { categories, loading: categoriesLoading, error: categoriesError } = useCategories()
 
   const matchedCategory = useMemo(() => {
     return categories.find((category) => category.slug === slug)
@@ -42,16 +33,27 @@ function CategoryPage() {
   const topStories = posts.slice(1, 4)
   const rest = posts.slice(4)
 
-  const label = matchedCategory?.name || CATEGORY_LABELS[slug] || "Category"
+  const isMissingCategory = !categoriesLoading
+    && !categoriesError
+    && categories.length > 0
+    && !matchedCategory
+  const label = matchedCategory?.name || formatCategoryLabel(slug)
+  const seo = getCategorySeoMeta(slug, matchedCategory, { isMissing: isMissingCategory })
 
   return (
     <section className="category-page">
       <Helmet>
-        <title>{label} | StartupFlash</title>
-        <meta
-          name="description"
-          content={`Latest ${label} stories from StartupFlash.`}
-        />
+        <title>{seo.title}</title>
+        <meta name="description" content={seo.description} />
+        <meta name="robots" content={seo.robots} />
+        <link rel="canonical" href={seo.canonicalUrl} />
+        <meta property="og:type" content={seo.ogType} />
+        <meta property="og:title" content={seo.title} />
+        <meta property="og:description" content={seo.description} />
+        <meta property="og:url" content={seo.canonicalUrl} />
+        <meta property="og:image" content={DEFAULT_SOCIAL_IMAGE} />
+        <meta name="twitter:title" content={seo.title} />
+        <meta name="twitter:description" content={seo.description} />
       </Helmet>
 
       <div className="page-header">
@@ -79,7 +81,7 @@ function CategoryPage() {
 
       {(categoriesLoading || loading) && <LoadingSkeleton lines={4} />}
       {error && <p className="error-text">{error}</p>}
-      {!categoriesLoading && !matchedCategory && (
+      {isMissingCategory && (
         <p className="error-text">This section is not available yet.</p>
       )}
 

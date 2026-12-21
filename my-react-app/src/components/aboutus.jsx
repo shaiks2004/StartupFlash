@@ -1,5 +1,6 @@
 import { Helmet } from "react-helmet-async"
 import { Link } from "react-router-dom"
+import { DEFAULT_SOCIAL_IMAGE, getRouteSeoMeta } from "../utils/seo"
 import "../styles/pages/aboutus.css"
 
 const coverage = [
@@ -43,21 +44,29 @@ const stats = [
 ]
 
 const AboutUs = () => {
+	const seo = getRouteSeoMeta("/about-us")
+
 	return (
 		<section className="about-us">
 			<Helmet>
-				<title>About Us | StartupFlash</title>
-				<meta
-					name="description"
-					content="Learn how Startup Flash delivers clear, timely coverage of startups, business, funding, founders, and emerging trends."
-				/>
+				<title>{seo.title}</title>
+				<meta name="description" content={seo.description} />
+				<meta name="robots" content={seo.robots} />
+				<link rel="canonical" href={seo.canonicalUrl} />
+				<meta property="og:type" content={seo.ogType} />
+				<meta property="og:title" content={seo.title} />
+				<meta property="og:description" content={seo.description} />
+				<meta property="og:url" content={seo.canonicalUrl} />
+				<meta property="og:image" content={DEFAULT_SOCIAL_IMAGE} />
+				<meta name="twitter:title" content={seo.title} />
+				<meta name="twitter:description" content={seo.description} />
 			</Helmet>
 
 			<div className="about-us__inner">
 				<header className="about-us__hero">
 					<div className="about-us__hero-copy">
 						<p className="about-us__eyebrow">About Us</p>
-						<h1 className="about-us__title">Startup Flash</h1>
+						<h1 className="about-us__title">About StartupFlash</h1>
 						<p className="about-us__lede">
 							Startup Flash is a digital media platform focused on delivering clear and timely updates from the startup and business ecosystem.
 						</p>
@@ -166,8 +175,11 @@ const AboutUs = () => {
 						</p>
 					</div>
 					<div className="about-us__cta-actions">
-						<Link to="/" className="about-us__cta-button about-us__cta-button--primary">
-							Read the latest
+						<Link to="/editorial-policy" className="about-us__cta-button about-us__cta-button--primary">
+							Editorial Policy
+						</Link>
+						<Link to="/contact" className="about-us__cta-button">
+							Contact Us
 						</Link>
 						<Link to="/get-featured" className="about-us__cta-button">
 							Get featured

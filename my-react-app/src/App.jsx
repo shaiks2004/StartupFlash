@@ -1,5 +1,5 @@
 import { Suspense, lazy } from "react"
-import { Route, Routes } from "react-router-dom"
+import { Navigate, Route, Routes } from "react-router-dom"
 
 const MainLayout = lazy(() => import("./layouts/MainLayout"))
 const Home = lazy(() => import("./pages/Home"))
@@ -171,21 +171,22 @@ function App() {
           <Route path="/" element={<Home />} />
           <Route path="/login" element={<LoginPage />} />
           <Route path="/accept-invitation" element={<AcceptInvitationPage />} />
-          <Route path="/flash-view" element={<CategoryPage />} />
-          <Route path="/metrics" element={<CategoryPage />} />
-          <Route path="/funding" element={<CategoryPage />} />
-          <Route path="/founders" element={<CategoryPage />} />
-          <Route path="/companies" element={<CategoryPage />} />
-          <Route path="/library" element={<CategoryPage />} />
+          <Route path="/flash-view" element={<Navigate to="/category/flash-view" replace />} />
+          <Route path="/metrics" element={<Navigate to="/category/metrics" replace />} />
+          <Route path="/funding" element={<Navigate to="/category/funding" replace />} />
+          <Route path="/founders" element={<Navigate to="/category/founders" replace />} />
+          <Route path="/companies" element={<Navigate to="/category/companies" replace />} />
+          <Route path="/library" element={<Navigate to="/category/library" replace />} />
           <Route path="/article/:slug" element={<ArticlePage />} />
           <Route path="/search" element={<SearchPage />} />
           <Route path="/get-featured" element={<GetFeatured />} />
-          <Route path="/aboutus" element={<AboutUs />} />
+          <Route path="/about" element={<Navigate to="/about-us" replace />} />
+          <Route path="/aboutus" element={<Navigate to="/about-us" replace />} />
           <Route path="/about-us" element={<AboutUs />} />
           <Route path="/contact" element={<Contact />} />
           <Route path="/advertise" element={<Advertise />} />
           <Route path="/privacy" element={<Policies />} />
-          <Route path="/cookies" element={<Policies />} />
+          <Route path="/cookies" element={<Navigate to="/privacy" replace />} />
           <Route path="/editorial-policy" element={<Policies />} />
           <Route path="/disclaimer" element={<Policies />} />
           <Route path="/terms" element={<Policies />} />
