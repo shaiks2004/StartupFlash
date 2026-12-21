@@ -1,6 +1,6 @@
 {
   "$schema": "https://developers.cloudflare.com/workers/wrangler/config-schema.json",
-  "name": "startupflash-frontend",
+  "name": "startupflash-web",
   "main": "./cloudflare/worker.js",
   "compatibility_date": "2026-12-12",
   "workers_dev": false,

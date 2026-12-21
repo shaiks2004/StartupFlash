@@ -274,3 +274,149 @@ test('public, category, private, and 404 HTML routes receive exact Worker SEO me
   assert.equal(ops404.find((item) => item.selector === 'meta[name="robots"]').attributes.content, 'noindex, nofollow')
   assert.equal(ops404.find((item) => item.selector === 'link[rel="canonical"]').removed, true)
 })
+
+test('crawler HTML handling rewrites Accept: text/html, */*, and missing Accept without rewriting assets or API/JSON requests', async () => {
+  const worker = createFrontendWorker({
+    HTMLRewriterImpl: MockHTMLRewriter,
+    fetchImpl: async () => Response.json({
+      data: {
+        title: 'Crawler Sample Story',
+        excerpt: 'Story summary',
+        publishedAt: '2026-04-01T00:00:00.000Z',
+        author: { displayName: 'StartupFlash Author' },
+        featuredImage: null,
+        seo: {
+          description: 'Story SEO description',
+          canonicalUrl: 'https://startupflash.in/article/sample-story',
+          robotsDirectives: ['index', 'follow']
+        }
+      }
+    })
+  })
+  const htmlAssets = {
+    fetch: async () => new Response('<html><head><title></title><link rel="canonical" href="https://startupflash.in/"></head><body></body></html>', {
+      headers: { 'Content-Type': 'text/html; charset=utf-8' }
+    })
+  }
+
+  for (const headers of [
+    { Accept: 'text/html' },
+    { Accept: '*/*' },
+    {}
+  ]) {
+    MockHTMLRewriter.operations = []
+    const res = await worker.fetch(
+      new Request('https://startupflash.in/about-us', { headers }),
+      { API_ORIGIN: 'https://api.startupflash.in', ASSETS: htmlAssets }
+    )
+    assert.equal(res.status, 200)
+    assert.equal(
+      MockHTMLRewriter.operations.find((item) => item.selector === 'title').innerContent,
+      'About Us | StartupFlash'
+    )
+    assert.equal(
+      MockHTMLRewriter.operations.find((item) => item.selector === 'link[rel="canonical"]').attributes.href,
+      'https://startupflash.in/about-us'
+    )
+  }
+
+  // Article route with Accept: */*
+  MockHTMLRewriter.operations = []
+  const articleRes = await worker.fetch(
+    new Request('https://startupflash.in/article/sample-story', { headers: { Accept: '*/*' } }),
+    { API_ORIGIN: 'https://api.startupflash.in', ASSETS: htmlAssets }
+  )
+  assert.equal(articleRes.status, 200)
+  assert.equal(
+    MockHTMLRewriter.operations.find((item) => item.selector === 'title').innerContent,
+    'Crawler Sample Story | StartupFlash'
+  )
+  assert.equal(
+    MockHTMLRewriter.operations.find((item) => item.selector === 'link[rel="canonical"]').attributes.href,
+    'https://startupflash.in/article/sample-story'
+  )
+
+  // Unknown route with Accept: */* and missing Accept returns 404 + noindex
+  for (const headers of [{ Accept: '*/*' }, {}]) {
+    MockHTMLRewriter.operations = []
+    const unknownRes = await worker.fetch(
+      new Request('https://startupflash.in/unknown-crawler-route', { headers }),
+      { API_ORIGIN: 'https://api.startupflash.in', ASSETS: htmlAssets }
+    )
+    assert.equal(unknownRes.status, 404)
+    assert.equal(
+      MockHTMLRewriter.operations.find((item) => item.selector === 'meta[name="robots"]').attributes.content,
+      'noindex, nofollow'
+    )
+    assert.equal(
+      MockHTMLRewriter.operations.find((item) => item.selector === 'link[rel="canonical"]').removed,
+      true
+    )
+  }
+
+  // Static JS, CSS, and API/JSON requests must NOT invoke HTMLRewriter
+  for (const [url, headers, contentType, body] of [
+    ['https://startupflash.in/assets/index-abc.js', { Accept: '*/*' }, 'application/javascript', 'console.log(1)'],
+    ['https://startupflash.in/assets/index-abc.css', { Accept: 'text/css' }, 'text/css', 'body{}'],
+    ['https://startupflash.in/api/v1/articles', { Accept: 'application/json' }, 'application/json', '{"data":[]}'],
+    ['https://startupflash.in/api/v1/articles', { Accept: '*/*' }, 'application/json', '{"data":[]}'],
+    ['https://startupflash.in/about-us', { Accept: 'application/json' }, 'application/json', '{"ok":true}']
+  ]) {
+    MockHTMLRewriter.operations = []
+    const res = await worker.fetch(
+      new Request(url, { headers }),
+      {
+        API_ORIGIN: 'https://api.startupflash.in',
+        ASSETS: {
+          fetch: async () => new Response(body, { status: 200, headers: { 'Content-Type': contentType } })
+        }
+      }
+    )
+    assert.equal(res.status, 200)
+    assert.equal(MockHTMLRewriter.operations.length, 0, `HTMLRewriter must not run for ${url}`)
+    assert.equal(await res.text(), body)
+  }
+})
+
+test('redirects www.startupflash.in to canonical HTTPS apex without affecting apex, api, or unrelated hosts', async () => {
+  const worker = createFrontendWorker({
+    HTMLRewriterImpl: MockHTMLRewriter
+  })
+  const htmlAssets = {
+    fetch: async () => new Response('<html><head><title></title></head><body></body></html>', {
+      headers: { 'Content-Type': 'text/html; charset=utf-8' }
+    })
+  }
+
+  const redirectCases = [
+    ['https://www.startupflash.in/', 'https://startupflash.in/'],
+    ['https://www.startupflash.in/about-us', 'https://startupflash.in/about-us'],
+    ['https://www.startupflash.in/about-us?source=test', 'https://startupflash.in/about-us?source=test'],
+    ['https://www.startupflash.in/article/example?utm_source=test', 'https://startupflash.in/article/example?utm_source=test']
+  ]
+
+  for (const [source, expectedLocation] of redirectCases) {
+    const res = await worker.fetch(
+      new Request(source, { headers: { Accept: 'text/html' } }),
+      {
+        API_ORIGIN: 'https://api.startupflash.in',
+        ASSETS: { fetch: async () => assert.fail(`www redirect ${source} must run before ASSETS`) }
+      }
+    )
+    assert.equal(res.status, 301)
+    assert.equal(res.headers.get('location'), expectedLocation)
+  }
+
+  for (const nonRedirectUrl of [
+    'https://startupflash.in/about-us',
+    'https://api.startupflash.in/about-us',
+    'https://example.com/about-us'
+  ]) {
+    const res = await worker.fetch(
+      new Request(nonRedirectUrl, { headers: { Accept: 'text/html' } }),
+      { API_ORIGIN: 'https://api.startupflash.in', ASSETS: htmlAssets }
+    )
+    assert.equal(res.status, 200)
+    assert.equal(res.headers.get('location'), null)
+  }
+})

@@ -2,10 +2,51 @@ import { getRedirectTarget, getRouteSeoMeta } from '../src/utils/seo.js'
 
 const DEFAULT_API_ORIGIN = 'https://api.startupflash.in'
 const CANONICAL_ORIGIN = 'https://startupflash.in'
+const CANONICAL_HOST = 'startupflash.in'
+const WWW_HOST = 'www.startupflash.in'
 const SITEMAP_CACHE_CONTROL = 'public, max-age=300, s-maxage=300, stale-while-revalidate=600'
 const ARTICLE_CACHE_CONTROL = 'public, max-age=60, s-maxage=300, stale-while-revalidate=600'
 const PAGE_CACHE_CONTROL = 'public, max-age=60, s-maxage=300, stale-while-revalidate=600'
 const STATIC_ASSET_EXT_RE = /\.(?:png|jpe?g|webp|gif|svg|ico|css|m?js|map|txt|xml|json|woff2?|ttf|eot|php)$/i
+
+function isHtmlNavigationRequest(request, pathname) {
+  if (request.method !== 'GET') return false
+  if (STATIC_ASSET_EXT_RE.test(pathname)) return false
+  if (pathname === '/api' || pathname.startsWith('/api/')) return false
+
+  const accept = request.headers.get('accept')
+  if (!accept || !accept.trim()) return true
+
+  const normalized = accept.toLowerCase()
+  if (normalized.includes('text/html') || normalized.includes('application/xhtml+xml')) {
+    return true
+  }
+  if (normalized.includes('application/json')
+    || normalized.includes('text/css')
+    || normalized.includes('javascript')
+    || normalized.includes('image/')
+    || normalized.includes('font/')
+    || normalized.includes('audio/')
+    || normalized.includes('video/')) {
+    return false
+  }
+  return normalized.includes('*/*')
+}
+
+function isHtmlResponse(response) {
+  const contentType = response.headers.get('content-type')
+  return !contentType || contentType.toLowerCase().includes('text/html')
+}
+
+function getWwwRedirectUrl(requestUrl) {
+  if (requestUrl.hostname.toLowerCase() !== WWW_HOST) {
+    return null
+  }
+  const target = new URL(requestUrl.href)
+  target.protocol = 'https:'
+  target.host = CANONICAL_HOST
+  return target.href
+}
 
 function getApiOrigin(value) {
   const parsed = new URL(value || DEFAULT_API_ORIGIN)
@@ -294,6 +335,17 @@ function createFrontendWorker({
   return {
     async fetch(request, env) {
       const url = new URL(request.url)
+      const wwwRedirect = getWwwRedirectUrl(url)
+      if (wwwRedirect) {
+        return new Response(null, {
+          status: 301,
+          headers: {
+            Location: wwwRedirect,
+            'Cache-Control': 'public, max-age=3600'
+          }
+        })
+      }
+
       if (url.pathname === '/sitemap.xml') {
         if (request.method !== 'GET' && request.method !== 'HEAD') {
           return new Response('Method not allowed', { status: 405 })
@@ -338,10 +390,13 @@ function createFrontendWorker({
         }
       }
 
+      const htmlEligible = isHtmlNavigationRequest(request, url.pathname)
       const articleMatch = /^\/article\/([^/]+)\/?$/.exec(url.pathname)
-      if (articleMatch && request.method === 'GET'
-        && request.headers.get('accept')?.includes('text/html')) {
+      if (articleMatch && htmlEligible) {
         const assetResponse = await env.ASSETS.fetch(request)
+        if (!isHtmlResponse(assetResponse)) {
+          return assetResponse
+        }
         try {
           const apiOrigin = getApiOrigin(env.API_ORIGIN)
           const slug = decodeURIComponent(articleMatch[1])
@@ -386,11 +441,9 @@ function createFrontendWorker({
         }
       }
 
-      if (request.method === 'GET'
-        && !STATIC_ASSET_EXT_RE.test(url.pathname)
-        && request.headers.get('accept')?.includes('text/html')) {
+      if (htmlEligible) {
         const assetResponse = await env.ASSETS.fetch(request)
-        if (typeof HTMLRewriterImpl !== 'function') {
+        if (!isHtmlResponse(assetResponse) || typeof HTMLRewriterImpl !== 'function') {
           return assetResponse
         }
         const seo = getRouteSeoMeta(url.pathname)
